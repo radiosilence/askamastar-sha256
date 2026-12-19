@@ -1,0 +1,20 @@
+[package]
+name = "askamastar"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Compile Askama button bindings and Axum routes from the same Rust handlers"
+repository = "https://github.com/radiosilence/askamastar"
+
+[dependencies]
+askama_datastar = "0.3.2"
+axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+askama = "0.16.1"
+axum = "0.8.9"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

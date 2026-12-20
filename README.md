@@ -3,12 +3,50 @@
 An Askama button and its Axum handler share a Rust declaration. Moving the route
 changes the generated browser module without requiring a template edit.
 
+## Before (Askama and Datastar)
+
+The [counter](examples/counter.rs) renders a count and posts to an Axum handler
+that returns the updated fragment over SSE. With plain Datastar, the route
+appears in both the router and the template.
+
+```rust
+use askama_datastar::{require_datastar_on_post, script};
+use axum::{Router, middleware, routing::{get, post}};
+
+let app = Router::new()
+    .route("/increment", post(increment))
+    .route_layer(middleware::from_fn(require_datastar_on_post))
+    .route("/datastar.js", get(script::serve))
+    .route("/", get(page))
+    .with_state(Counter::default());
+```
+
+Pass `script::url("/datastar.js")` as `script`. The indicator disables the
+button while its request is in flight.
+
+```html
+<script type="module" src="{{ script }}"></script>
+<button type="button"
+        data-on:click="@post('/increment')"
+        data-indicator="_busy"
+        data-attr:disabled="$_busy">Add one</button>
+```
+
+## After (Askamastar)
+
+Keep the same `increment` handler and count fragment. Declare the path once
+and use the generated router for the POST and both scripts.
+
 ```rust
 askamastar::actions! {
     Actions(Counter) {
         increment => "/increment",
     }
 }
+
+let app = Actions::router()
+    .route("/", get(page))
+    .with_state(Counter::default());
 ```
 
 Pass `Actions::ALL` to the template as `actions` and `Actions::script()` as
@@ -19,6 +57,11 @@ Pass `Actions::ALL` to the template as `actions` and `Actions::script()` as
 <button type="button" data-askamastar="{{ actions.increment }}">Add one</button>
 ```
 
+Renaming `increment` without updating the template now fails at compile time.
+The generated binding controls the button's disabled state.
+
+## Running the example
+
 Mount `Actions::router()` at the site root and provide the declared state.
 The router reserves `/askamastar/actions.js` and `/askamastar/datastar.js`.
 The static module registers a Datastar attribute, including on buttons
@@ -26,7 +69,7 @@ introduced by patches. It disables the button until the request finishes.
 Datastar handles the POST and applies the response.
 
 Run `cargo run --example counter` and open <http://127.0.0.1:3000>.
-The [counter](examples/counter.rs) shares one in-memory count across visitors.
+The counter shares one in-memory count across visitors.
 The same fragment renders the initial count and subsequent SSE patches.
 
 ## Scope

@@ -111,13 +111,27 @@ attribute({
 
             /// POST routes and the two same-origin modules they use.
             pub fn router() -> $crate::axum::Router<$state> {
-                use $crate::axum::{Router, middleware, routing::{get, post}};
-                Router::new()
-                    $(.route($path, post($handler)))+
-                    .route_layer(middleware::from_fn($crate::askama_datastar::require_datastar_on_post))
-                    .route("/askamastar/actions.js", get(Self::asset().serve()))
-                    .route("/askamastar/datastar.js", get($crate::askama_datastar::script::serve))
+                $crate::axum::Router::new()
+                    $(.route($path, $crate::axum::routing::post($handler)))+
+                    .route_layer($crate::axum::middleware::from_fn($crate::askama_datastar::require_datastar_on_post))
+                    .route("/askamastar/actions.js", $crate::axum::routing::get(Self::asset().serve()))
+                    .route("/askamastar/datastar.js", $crate::axum::routing::get($crate::askama_datastar::script::serve))
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    async fn get() {}
+    async fn post() {}
+
+    actions! { Actions(()) { get => "/read", post => "/submit" } }
+
+    #[test]
+    fn handlers_can_share_axum_helper_names() {
+        let _router = Actions::router();
+        assert_eq!(Actions::ALL.get, "get");
+        assert_eq!(Actions::ALL.post, "post");
+    }
 }

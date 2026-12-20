@@ -131,6 +131,7 @@ mod tests {
     #[test]
     fn handlers_can_share_axum_helper_names() {
         let _router = Actions::router();
+        assert!(Actions::script().starts_with("/askamastar/actions.js?v="));
         assert_eq!(Actions::ALL.get, "get");
         assert_eq!(Actions::ALL.post, "post");
     }

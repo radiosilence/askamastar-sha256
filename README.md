@@ -3,6 +3,25 @@
 An Askama button and its Axum handler share a Rust declaration. Moving the route
 changes the generated browser module without requiring a template edit.
 
+## Quickstart
+
+With stable Rust and Git installed, run the counter from a fresh checkout.
+Cargo builds the server with both browser modules embedded.
+
+```sh
+git clone https://github.com/radiosilence/askamastar.git
+cd askamastar
+cargo run --example counter
+```
+
+Open <http://127.0.0.1:3000> and click **Add one**. The count updates in
+place. Reload the page to see the same value. All visitors share the count
+until you stop the server with Ctrl+C.
+
+Follow `actions.increment` from the [button](templates/counter.html) to the
+[handler](examples/counter.rs). The handler renders the same fragment for
+the SSE patch that the page uses on first load.
+
 ## Before (Askama and Datastar)
 
 The [counter](examples/counter.rs) renders a count and posts to an Axum handler
@@ -60,17 +79,13 @@ Pass `Actions::ALL` to the template as `actions` and `Actions::script()` as
 Renaming `increment` without updating the template now fails at compile time.
 The generated binding controls the button's disabled state.
 
-## Running the example
+## Integration
 
 Mount `Actions::router()` at the site root and provide the declared state.
 The router reserves `/askamastar/actions.js` and `/askamastar/datastar.js`.
 The static module registers a Datastar attribute, including on buttons
 introduced by patches. It disables the button until the request finishes.
 Datastar handles the POST and applies the response.
-
-Run `cargo run --example counter` and open <http://127.0.0.1:3000>.
-The counter shares one in-memory count across visitors.
-The same fragment renders the initial count and subsequent SSE patches.
 
 ## Scope
 

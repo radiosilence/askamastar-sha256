@@ -1,0 +1,10 @@
+[tools]
+rust = { version = "1", components = "rustfmt,clippy" }
+
+[tasks.check]
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test --all-targets",
+  "cargo test --doc",
+]

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  {% block title %}<title id="title">{% if layout.overall.attention > 0 %}({{ layout.overall.attention }}) {% endif %}Downloads</title>{% endblock %}
+  {{ askamastar::head() }}
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body{{ askamastar::body() }}>
+  <header>
+    <a{{ Downloads::at().link() }}>Downloads</a>
+    {% block overall %}<p id="overall">{% if layout.overall.under_way > 0 %}{{ layout.overall.under_way }} under way{% endif %}</p>{% endblock %}
+  </header>
+  <main>{% block main %}{% endblock %}</main>
+</body>
+</html>

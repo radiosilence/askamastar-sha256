@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Keep askamastar's pin on its macros exact"
+#MISE hide=true
+#
+# Run by `mise run release` with the new version. The shared task writes a pin
+# without its `=`, and the code the macros generate is only for the askamastar
+# of their own version.
+set -euo pipefail
+sed -i.bak -E '/^askamastar-macros = /s/version = "=?([0-9.]+)"/version = "=\1"/' Cargo.toml
+rm -f Cargo.toml.bak
+grep -q "^askamastar-macros = .*version = \"=$1\"" Cargo.toml

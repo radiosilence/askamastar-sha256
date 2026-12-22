@@ -1,20 +1,50 @@
-[package]
-name = "askamastar"
-version = "0.1.0"
+[workspace]
+members = ["macros"]
+
+[workspace.package]
+version = "0.0.0"
 edition = "2024"
-license = "MIT"
-description = "Compile Askama button bindings and Axum routes from the same Rust handlers"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/radiosilence/askamastar"
 
+[package]
+name = "askamastar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A typed router for axum, Askama and Datastar: the address is the page's state, and a page load, a click and a live update all draw the same template"
+keywords = ["askama", "datastar", "axum", "router", "hypermedia"]
+categories = ["web-programming", "template-engine"]
+documentation = "https://docs.rs/askamastar"
+readme = "README.md"
+include = ["src/", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
 [dependencies]
-askama_datastar = "0.3.2"
-axum = { version = "0.8.9", default-features = false, features = ["tokio"] }
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+askama_datastar = "0.3.3"
+askamastar-macros = { path = "macros", version = "=0.0.0" }
+axum = { version = "0.8.9", default-features = false, features = ["original-uri", "tokio"] }
+form_urlencoded = "1.2.2"
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+percent-encoding = "2.3.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_html_form = "0.4.1"
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 askama = "0.16.1"
 axum = "0.8.9"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
-tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "time"] }
+futures-util = { version = "0.3.34", default-features = false }
+tower = { version = "0.5.3", features = ["util"] }
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+missing_docs = "deny"
 unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }

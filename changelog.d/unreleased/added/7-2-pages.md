@@ -1,0 +1,1 @@
+- **A page is drawn one way.** `Page` loads and draws what is at an address, and that answers a browser, a link followed in place and an open page whose data has changed. `#[view]` finds a template's regions as it is compiled, and an open page is sent only the ones that differ.

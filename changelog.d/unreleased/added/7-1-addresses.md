@@ -1,0 +1,1 @@
+- **A page's address is a struct.** `#[get]` makes a struct the address of a page: its fields are the path's parameters and the search, axum reads it as an extractor, and it writes its own links and search forms, leaving out what is at its default.

@@ -1,98 +1,195 @@
 # askamastar
 
-An Askama button and its Axum handler share a Rust declaration. Moving the route
-changes the generated browser module without requiring a template edit.
+A typed router for server-rendered applications on [axum](https://docs.rs/axum), [Askama](https://docs.rs/askama) and
+[Datastar](https://data-star.dev).
 
-## Quickstart
+A page's address is a struct. Its fields are the path's parameters and the search, so what a page shows is kept in one
+place, the address, and handlers, links and forms are all checked against it when the application is compiled. The
+server draws a page one way, and that drawing answers a browser loading the address, a link followed in place, and an
+open page whose data has changed. The browser is sent HTML and Datastar, and no other script.
 
-With stable Rust and Git installed, run the counter from a fresh checkout.
-Cargo builds the server with both browser modules embedded.
-
-```sh
-git clone https://github.com/radiosilence/askamastar.git
-cd askamastar
-cargo run --example counter
+```toml
+[dependencies]
+askama = "0.16"
+askamastar = "0.1"
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
 ```
 
-Open <http://127.0.0.1:3000> and click **Add one**. The count updates in
-place. Reload the page to see the same value. All visitors share the count
-until you stop the server with Ctrl+C.
-
-Follow `actions.increment` from the [button](templates/counter.html) to the
-[handler](examples/counter.rs). The handler renders the same fragment for
-the SSE patch that the page uses on first load.
-
-## Before (Askama and Datastar)
-
-The [counter](examples/counter.rs) renders a count and posts to an Axum handler
-that returns the updated fragment over SSE. With plain Datastar, the route
-appears in both the router and the template.
+## Addresses
 
 ```rust
-use askama_datastar::{require_datastar_on_post, script};
-use axum::{Router, middleware, routing::{get, post}};
+use askamastar::{Address, get};
 
-let app = Router::new()
-    .route("/increment", post(increment))
-    .route_layer(middleware::from_fn(require_datastar_on_post))
-    .route("/datastar.js", get(script::serve))
-    .route("/", get(page))
-    .with_state(Counter::default());
-```
-
-Pass `script::url("/datastar.js")` as `script`. The indicator disables the
-button while its request is in flight.
-
-```html
-<script type="module" src="{{ script }}"></script>
-<button type="button"
-        data-on:click="@post('/increment')"
-        data-indicator="_busy"
-        data-attr:disabled="$_busy">Add one</button>
-```
-
-## After (Askamastar)
-
-Keep the same `increment` handler and count fragment. Declare the path once
-and use the generated router for the POST and both scripts.
-
-```rust
-askamastar::actions! {
-    Actions(Counter) {
-        increment => "/increment",
-    }
+#[get("/artists/{artist}")]
+struct Albums {
+    artist: String,
+    q: String,
+    #[default(1)]
+    page: u32,
 }
 
-let app = Actions::router()
-    .route("/", get(page))
-    .with_state(Counter::default());
+let albums = Albums::at("Burial");
+assert_eq!(albums.to_string(), "/artists/Burial");
+assert_eq!(albums.q("true love").page(2).to_string(), "/artists/Burial?q=true+love&page=2");
 ```
 
-Pass `Actions::ALL` to the template as `actions` and `Actions::script()` as
-`script`. Askama checks the field name when it compiles the template.
+`at` takes the path's parameters, and each field of the search has a method giving the address with that field changed.
+A field at its default is left out of the address. One that does not parse is its default, and the others stand; a path
+parameter that does not parse is a 404.
+
+In a template, `link` writes a link's attributes and `form` a search form's:
 
 ```html
-<script type="module" src="{{ script }}"></script>
-<button type="button" data-askamastar="{{ actions.increment }}">Add one</button>
+<a{{ at.page(at.page + 1).link() }}>More</a>
+
+<form{{ at.live_form() }}>
+  <input type="search" name="{{ Albums::Q }}" value="{{ at.q }}">
+</form>
 ```
 
-Renaming `increment` without updating the template now fails at compile time.
-The generated binding controls the button's disabled state.
+`live_form` also searches as its fields change. A link has `aria-current` when it leads to the page it is on, or to one
+that page is inside.
 
-## Integration
+## Pages
 
-Mount `Actions::router()` at the site root and provide the declared state.
-The router reserves `/askamastar/actions.js` and `/askamastar/datastar.js`.
-The static module registers a Datastar attribute, including on buttons
-introduced by patches. It disables the button until the request finishes.
-Datastar handles the POST and applies the response.
+A page is an address, what it loads, and the view it draws.
 
-## Scope
+```rust,ignore
+#[view("albums.html")]
+struct AlbumsView {
+    at: Albums,
+    albums: Vec<Album>,
+}
 
-One action table per application, with fixed local POST paths. Use a button
-whose disabled state belongs to the binding. The handler is responsible for
-authorization. The Datastar request header check alone does not authenticate
-a caller. The template checks action names only. Request bodies, patch targets
-and arbitrary Datastar expressions remain outside that check.
+impl Page for Albums {
+    type Cx = State<App>;
+    type View = AlbumsView;
 
-Run `mise run check` for formatting, lint and tests.
+    async fn load(&self, app: &State<App>) -> axum::response::Result<AlbumsView> {
+        let albums = app.albums(&self.artist, &self.q, self.page).await?;
+        Ok(AlbumsView { at: self.clone(), albums })
+    }
+
+    fn changes(&self, app: &State<App>) -> Option<Changes> {
+        Some(watch(app.changed.subscribe()))
+    }
+}
+```
+
+`Cx` is any axum extractor, so a page that needs somebody signed in takes the application's own. Pages share a layout by
+Askama's `{% extends %}`. The layout loads Datastar in its `<head>` and turns the behaviour on at its `<body>`:
+
+```html
+<head>{{ askamastar::head() }}</head>
+<body{{ askamastar::body() }}>{% block main %}{% endblock %}</body>
+```
+
+A page with `changes` is live. It is loaded again at each change, four times a second at most, and the open page is sent
+what differs. `#[view]` reads the template as it is compiled and finds its regions: each `{% block %}` that is one
+element with its `id` written out. A change inside regions sends those; a change anywhere else sends the page, which
+Datastar morphs into the one on screen. A page that was asleep or offline says which version it has when it reconnects,
+and is sent the current one if that has moved on.
+
+## Actions
+
+```rust,ignore
+#[post("/albums/{id}/rename")]
+struct Rename {
+    id: u32,
+    title: String,
+}
+
+async fn rename(State(app): State<App>, Rename { id, title }: Rename) -> Result<Redirect> {
+    app.rename(id, &title).await?;
+    Ok(Album::at(id).redirect())
+}
+```
+
+```html
+<form{{ Rename::at(album.id).form() }}><input name="{{ Rename::TITLE }}" value="{{ album.title }}"></form>
+```
+
+The answer to an action is a redirect to the page that shows what it did, or off the site, as to somewhere that takes a
+payment. A POST from another site is refused.
+
+An action that several pages have a button for leaves the person on the one they were on, with whatever they had searched
+for:
+
+```rust,ignore
+async fn star(State(app): State<App>, back: Back, Star { id }: Star) -> Redirect {
+    app.star(id).await;
+    back.or(&Albums::at("Burial"))
+}
+```
+
+A form is `aria-busy` while it is being answered, and so is the `<body>` while a page is on its way, so a stylesheet can
+show it:
+
+```css
+[aria-busy="true"] { opacity: 0.6 }
+form[data-failed]::after { content: "That did not work. Try again." }
+```
+
+## The router
+
+```rust,ignore
+let app = Router::new()
+    .page::<Albums>()
+    .page::<Album>()
+    .handle(rename)
+    .datastar()
+    .with_state(app);
+```
+
+`handle` reads the route off the handler's own arguments, so a path is written once. These are methods on axum's
+`Router`, and any other route, layer or service goes beside them.
+
+## Examples
+
+- [`notes`](https://github.com/radiosilence/askamastar/blob/main/examples/notes.rs) is a whole application in one file:
+  a searched and sorted list, a page for each note, and two actions.
+- [`downloads`](https://github.com/radiosilence/askamastar/tree/main/examples/downloads) is a queue that moves by itself:
+  progress on every page, questions answered from a list, a form that explains what is wrong with it, and a prompt before
+  something is removed.
+
+```sh
+cargo run --example downloads
+```
+
+## Without scripts
+
+Links are links and forms are forms, so an application works before Datastar has loaded, and without it. A live form
+needs a button to be sent by, which can go in a `<noscript>`.
+
+## Limits
+
+- Addresses are written from the root of the site, so these routes cannot be nested under a prefix.
+- A search form's address holds what its fields say. Any other part of the search that should be kept is an
+  `<input type="hidden">`.
+- An action that answers with an error leaves the page as it is, and marks its form with `data-failed`. A form with
+  mistakes worth explaining redirects to a page that explains them, with what was typed in its address.
+- An action leads off the site with a 303, as `Redirect::to` answers. A 307 or a 308 posts the form again, which a script
+  cannot do to another site.
+- What somebody has opened on the page, such as a `<details>`, is not in its address, so an update closes it unless the
+  element has `data-preserve-attr="open"`.
+- A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.
+- A path parameter is one whole segment, and there is no `{*rest}`.
+- Templates are read from `templates/`, and `askama.toml` is not.
+- Datastar evaluates its attributes, so a Content Security Policy needs `'unsafe-eval'`. `askama_datastar::Csp` writes
+  one.
+- `None` and an empty list are written as nothing, so an `Option` or a `Vec` in a search cannot have another default.
+- A search has no field called `link`, `form`, `live_form` or `redirect`, which are methods of every address.
+- A block inside an `<svg>` or a `<math>` is not sent alone. One that is the whole drawing is.
+- Behind a proxy, `Host` has to be passed on unchanged: where a browser does not send `Sec-Fetch-Site`, as on plain HTTP,
+  it is what a POST's `Origin` is compared with.
+- Uploads are not read: a handler for `multipart/form-data` is an ordinary axum route.
+
+## Related crates
+
+[`askama_datastar`](https://docs.rs/askama_datastar) is the layer below, for an application that wants Datastar's events
+and streams with a structure of its own. `axum-extra`'s `TypedPath` types the path alone, for any axum application.
+
+## Licence
+
+MIT or Apache-2.0, at your option.

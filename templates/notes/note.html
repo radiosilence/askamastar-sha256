@@ -1,0 +1,8 @@
+{% extends "notes/layout.html" %}
+{% block title %}{{ text }}{% endblock %}
+{% block main %}
+<article id="note">
+  <p>{{ text }}</p>
+  <form{{ Delete::at(id).form() }}><button>Delete</button></form>
+</article>
+{% endblock %}

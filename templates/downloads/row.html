@@ -1,0 +1,8 @@
+<li id="job-{{ job.id }}">
+  <div>
+    <a{{ Download::at(job.id).link() }}>{{ job.name }}</a>
+    <p>{{ job.status() }}</p>
+  </div>
+  {% include "downloads/do.html" %}
+  {% if job.state == jobs::State::Running %}<progress value="{{ job.got() }}" max="{{ job.size() }}" aria-label="{{ job.name }}"></progress>{% endif %}
+</li>

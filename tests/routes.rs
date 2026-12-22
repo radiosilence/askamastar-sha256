@@ -148,6 +148,32 @@ async fn a_form_says_everything_or_is_refused() {
     );
 }
 
+#[get("/albums/{id}/{tab}")]
+struct Shown {
+    id: u32,
+    tab: Tab,
+}
+
+#[tokio::test]
+async fn a_page_and_an_action_can_be_at_one_path() {
+    async fn shown(Shown { id, tab }: Shown) -> String {
+        format!("{id} {tab:?}")
+    }
+    let app: Router = Router::new().handle(shown).handle(rename);
+    let path = Shown::at(7, Tab::Notes).to_string();
+    assert_eq!(path, Rename::at(7, Tab::Notes).to_string());
+    let get = Request::get(&path).body(Body::empty()).unwrap();
+    let post = Request::post(&path)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("title=a".into())
+        .unwrap();
+    for (request, expected) in [(get, "7 Notes"), (post, "7 Notes a false")] {
+        let response = app.clone().oneshot(request).await.unwrap();
+        let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(body, expected);
+    }
+}
+
 /// What a `<body>` that is not there would have to send.
 #[test]
 fn a_form_drawn_outside_a_page_is_an_ordinary_one() {

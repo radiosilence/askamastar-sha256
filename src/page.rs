@@ -49,8 +49,8 @@ pub trait Page: Address + Send + Sync + 'static {
 
     /// Reads what the page shows.
     ///
-    /// An error is the answer: a status, a redirect, the application's own error type. A page asked for in place is
-    /// then loaded whole, so that the browser itself gets the redirect, or the error's page with its status.
+    /// An error is the answer: a status, a redirect, the application's own error type. In place, a redirect to another
+    /// page shows it, and after anything else the browser loads the address itself.
     fn load(
         &self,
         cx: &Self::Cx,
@@ -102,20 +102,21 @@ where
 {
     let in_place = is_datastar(&parts.headers);
     let seen = parts.headers.get("last-event-id").filter(|_| in_place);
-    let seen = seen.map(|seen| seen.to_str().unwrap_or_default().to_owned());
-    let at = address(
-        &OriginalUri::from_request_parts(&mut parts, &())
-            .await
-            .map_or_else(|never: Infallible| match never {}, |OriginalUri(uri)| uri),
+    let Some(seen) = seen.map(|seen| seen.to_str().unwrap_or_default().to_owned()) else {
+        let answer = answer::<P, S>(&state, &mut parts, None).await;
+        return answer.unwrap_or_else(|instead| *instead);
+    };
+    let at = OriginalUri::from_request_parts(&mut parts, &()).await;
+    let at = at.map_or_else(
+        |never: Infallible| match never {},
+        |OriginalUri(uri)| address(&uri),
     );
-    match answer::<P, S>(&state, &mut parts, seen.as_deref()).await {
+    match answer::<P, S>(&state, &mut parts, Some(&seen)).await {
         Ok(response) => response,
-        // Datastar asks for a stream again after a server's error, waiting longer each time.
-        Err(instead) if seen.is_some() && instead.status().is_server_error() => *instead,
-        // It shows nothing of any other answer but a 200, and follows a redirect without saying where to. The browser
-        // does both properly, so it is sent to ask.
-        Err(_) if in_place => events([go(&at).into()]),
-        Err(instead) => *instead,
+        // Datastar asks again after a server's error, waiting longer each time.
+        Err(instead) if instead.status().is_server_error() => *instead,
+        // It would ask for ever after any other. What was a page is now something else, so the browser is sent to it.
+        Err(_) => events([go(&at).into()]),
     }
 }
 
@@ -148,7 +149,7 @@ where
         loop {
             changes.next().await?;
             match draw(&page, &cx, true).await {
-                Ok(now) if now == drawn => {}
+                Ok(now) if now.is(&drawn) => {}
                 Ok(now) => {
                     let sent = event(&now.since(&drawn), &now);
                     return Some((sent, (page, cx, now, changes)));

@@ -4,6 +4,8 @@ use std::fmt;
 
 use askama_datastar::Html;
 
+use crate::here::here;
+
 /// Where an action is, as the `at` of a [`post`](macro@crate::post) gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
@@ -13,18 +15,24 @@ pub struct Action {
 impl Action {
     /// The attributes of the form that does it: `<form{{ Rename::at(id).form() }}>`.
     ///
-    /// It has a `method` and an `action`, so it works before any script has loaded. Datastar posts it in place, and it
-    /// is `aria-busy` until it is answered, which stops a second press and gives a stylesheet something to draw.
+    /// It has a `method` and an `action`, so it works before any script has loaded. Datastar posts it in place, once
+    /// however the connection fares. An answer that comes after the person has followed a link is dropped.
+    ///
+    /// The form is `aria-busy` until it is answered, which stops a second press. It has `data-failed` after an answer
+    /// that is an error, or none, until it is sent again. Both are there for a stylesheet to show.
     #[must_use]
     pub fn form(&self) -> Html {
-        Html::trusted(format!(
+        let path = &self.path;
+        // The `<body>` sends it, and has nothing to send it with where a page is not being drawn.
+        let in_place = if here().is_some() {
             concat!(
-                r#" method="post" action="{}""#,
-                r#" data-on:submit="el.ariaBusy == 'true' || @post(el.getAttribute('action'), {{contentType: 'form'}})""#,
-                r#" data-on:datastar-fetch="evt.detail.el == el && (el.ariaBusy = evt.detail.type != 'finished')""#,
-            ),
-            self.path
-        ))
+                r#" data-on:submit="document.body.send(el, how => @post(el.getAttribute('action'), how))""#,
+                r#" data-preserve-attr="aria-busy data-failed""#,
+            )
+        } else {
+            ""
+        };
+        Html::trusted(format!(r#" method="post" action="{path}"{in_place}"#))
     }
 }
 

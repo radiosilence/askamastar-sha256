@@ -148,6 +148,13 @@ async fn a_form_says_everything_or_is_refused() {
     );
 }
 
+/// What a `<body>` that is not there would have to send.
+#[test]
+fn a_form_drawn_outside_a_page_is_an_ordinary_one() {
+    let form = Rename::at(7, Tab::Notes).form();
+    assert_eq!(form.as_str(), r#" method="post" action="/albums/7/notes""#);
+}
+
 #[tokio::test]
 async fn another_sites_form_is_refused() {
     let post = |headers: &[(&str, &str)]| {
@@ -167,6 +174,14 @@ async fn another_sites_form_is_refused() {
     ] {
         assert_eq!(post(own).await.0, StatusCode::OK, "{own:?}");
     }
+    // As HTTP/2 has it, with no `Host`.
+    let http2 = Request::post("https://here.example/albums/7/notes")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("origin", "https://here.example");
+    assert_eq!(
+        answer(http2.body("title=a".into()).unwrap()).await.0,
+        StatusCode::OK
+    );
     for other in [
         &[("sec-fetch-site", "cross-site")][..],
         &[("sec-fetch-site", "same-site")],

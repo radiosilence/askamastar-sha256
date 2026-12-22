@@ -117,6 +117,10 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
             }
             shape.params.push((ident, ty));
         } else if let Some(expr) = default {
+            if method == Method::Get && can_be_absent(&ty) {
+                let why = "an address says nothing for `None` or an empty list, so that has to be the default";
+                return Err(Error::new_spanned(expr, why));
+            }
             let default = format_ident!("__default_{}", ident.unraw());
             let at = format!("{name}::{default}");
             field.attrs.push(parse_quote!(#[serde(default = #at)]));
@@ -145,6 +149,14 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
         .params
         .sort_by_key(|(ident, _)| params.iter().position(|param| ident.unraw() == param));
     Ok(shape)
+}
+
+/// Whether a field can hold a value that is written as nothing at all, which reads back as its default.
+fn can_be_absent(ty: &Type) -> bool {
+    let Type::Path(ty) = ty else { return false };
+    let absent = ["Option", "Vec", "VecDeque", "HashSet", "BTreeSet"];
+    let last = ty.path.segments.last();
+    last.is_some_and(|last| absent.iter().any(|name| last.ident == name))
 }
 
 /// The path and the search are read by the fields' names, so a name serde alone knew of would never be read or written.
@@ -412,7 +424,27 @@ mod tests {
 
     #[test]
     fn a_field_the_address_could_not_carry_says_why() {
-        let items: [(ItemStruct, &str); 5] = [
+        let items: [(ItemStruct, &str); 7] = [
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        #[default(Some(3))]
+                        near: Option<u32>,
+                    }
+                ),
+                "has to be the default",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        #[default(vec![1])]
+                        tags: std::vec::Vec<u32>,
+                    }
+                ),
+                "has to be the default",
+            ),
             (
                 parse_quote!(
                     struct A(u32);

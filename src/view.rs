@@ -17,7 +17,7 @@ pub trait View {
 }
 
 /// A page as it was drawn, whole and by region.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Drawn {
     whole: String,
     regions: Vec<String>,
@@ -35,6 +35,11 @@ impl Drawn {
         let mut hasher = DefaultHasher::new();
         self.whole.hash(&mut hasher);
         format!("{:016x}", hasher.finish())
+    }
+
+    /// Whether a page showing `other` shows this already.
+    pub(crate) fn is(&self, other: &Drawn) -> bool {
+        self.whole == other.whole
     }
 
     pub(crate) fn page(&self) -> Html {
@@ -58,8 +63,9 @@ impl Drawn {
             if was == is {
                 continue;
             }
-            if was.is_empty() || is.is_empty() {
-                return self.page();
+            if !page.contains(&was) {
+                // A block of a template this one extends, in the place of which it draws something else.
+                continue;
             }
             page = page.replacen(&was, is, 1);
             for region in &mut regions {
@@ -119,5 +125,17 @@ mod tests {
             drawn(format!("<i id=\"a\">1</i>{region}"), vec![region])
         };
         assert_eq!(of("2").since(&of("1")), of("2").page());
+    }
+
+    #[test]
+    fn a_region_that_is_not_on_the_page_is_not_sent() {
+        let of = |shown: &str, hidden: &str| {
+            let shown = format!("<i id=\"a\">{shown}</i>");
+            let hidden = format!("<i id=\"b\">{hidden}</i>");
+            drawn(format!("<body>{shown}</body>"), vec![shown, hidden])
+        };
+        let sent = of("2", "2").since(&of("1", "1"));
+        assert_eq!(sent.as_str(), "<i id=\"a\">2</i>");
+        assert!(of("1", "2").is(&of("1", "1")));
     }
 }

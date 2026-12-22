@@ -112,6 +112,14 @@ async fn rename(State(app): State<App>, Rename { id, title }: Rename) -> Result<
 
 The answer to an action is a redirect to the page that shows what it did. A POST from another site is refused.
 
+A form is `aria-busy` while it is being answered, and so is the `<body>` while a page is on its way, so a stylesheet can
+show it:
+
+```css
+[aria-busy="true"] { opacity: 0.6 }
+form[data-failed]::after { content: "That did not work. Try again." }
+```
+
 ## The router
 
 ```rust,ignore
@@ -138,13 +146,16 @@ needs a button to be sent by, which can go in a `<noscript>`.
 - Addresses are written from the root of the site, so these routes cannot be nested under a prefix.
 - A search form's address holds what its fields say. Any other part of the search that should be kept is an
   `<input type="hidden">`.
-- An action that refuses its form, with a 422 or any other error, shows nothing in place. A form with mistakes worth
-  explaining redirects to a page that explains them.
+- An action that answers with an error leaves the page as it is, and marks its form with `data-failed`. A form with
+  mistakes worth explaining redirects to a page that explains them.
 - A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.
 - A path parameter is one whole segment, and there is no `{*rest}`.
 - Templates are read from `templates/`, and `askama.toml` is not.
 - Datastar evaluates its attributes, so a Content Security Policy needs `'unsafe-eval'`. `askama_datastar::Csp` writes
   one.
+- `None` and an empty list are written as nothing, so an `Option` or a `Vec` in a search cannot have another default.
+- Behind a proxy, `Host` has to be passed on unchanged: where a browser does not send `Sec-Fetch-Site`, as on plain HTTP,
+  it is what a POST's `Origin` is compared with.
 - Uploads are not read: a handler for `multipart/form-data` is an ordinary axum route.
 
 ## Related crates

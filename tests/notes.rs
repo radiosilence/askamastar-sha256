@@ -79,9 +79,7 @@ async fn a_page_that_is_not_there_is_the_browsers_to_show() {
     let whole = ask(&app, "/notes/7", &[]).await;
     assert_eq!(whole.status(), StatusCode::NOT_FOUND);
     let in_place = ask(&app, "/notes/7?datastar=%7B%7D", &[IN_PLACE]).await;
-    assert_eq!(in_place.status(), StatusCode::OK);
-    let in_place = text(in_place).await;
-    assert!(in_place.contains(r#"data-go="/notes/7""#), "{in_place}");
+    assert_eq!(in_place.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

@@ -20,7 +20,17 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 
 ## Changing the attributes
 
-Tests cover what the server sends, not what a browser does with it. After a change to `src/body.rs` or `Action::form`, run the notes example and check in a browser: links, back and forward; typing quickly in the search; adding a note with a second window open; deleting a note from its own page, which should lead to the board; and restarting the server with a page open that has had live updates. Chrome skips history entries made without a real click, so a script calling `.click()` does not stand in for a mouse.
+Tests cover what the server sends, not what a browser does with it. After a change to `src/body.rs` or `Action::form`, check in a browser, with the notes example or an application of your own:
+
+- links, back and forward, with the scroll where it was left and no text left in a field from the page before;
+- typing quickly in a live search, and following a link before the last letter has settled;
+- following a link while a slow action is under way, which should stay where it leads;
+- pressing a slow action twice, and one that answers with an error;
+- a link to something that is not a page, such as a file or a redirect to another site;
+- adding a note with a second window open, and deleting one from its own page, which should lead to the board;
+- restarting the server with a page open that has had live updates.
+
+Chrome skips history entries made without a real click, so a script calling `.click()` does not stand in for a mouse there.
 
 They depend on the `evt.detail` of `datastar-fetch` events and on Datastar's `retry` and `requestCancellation` options. Check those against the release notes when `askama_datastar` moves to a new Datastar.
 

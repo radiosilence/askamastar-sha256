@@ -4,7 +4,8 @@ use askama_datastar::script;
 use axum::Router;
 use axum::extract::{FromRequestParts, Request};
 use axum::handler::Handler;
-use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header};
+use axum::http::uri::Authority;
+use axum::http::{HeaderName, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, on};
@@ -42,7 +43,8 @@ pub trait RouterExt<S> {
     /// let app: Router<()> = Router::new().handle(rename);
     /// ```
     ///
-    /// A POST that another site's page sent is refused with 403.
+    /// A POST that another site's page sent is refused with 403. Browsers say so themselves, except on plain HTTP and in
+    /// some old versions; there the `Origin` is compared with the `Host`, which a proxy has to pass on unchanged.
     #[must_use]
     fn handle<H, T, I>(self, handler: H) -> Self
     where
@@ -82,15 +84,18 @@ impl<S: Clone + Send + Sync + 'static> RouterExt<S> for Router<S> {
 /// Refuses a change another site's page asked for. A browser says where a request comes from in `Sec-Fetch-Site`, and
 /// an older one in `Origin`; a request with neither is not a browser's, so it carries nobody's cookies.
 async fn same_site(request: Request, next: Next) -> Response {
-    if request.method() != Method::POST || is_own(request.headers()) {
+    if request.method() != Method::POST || is_own(&request) {
         next.run(request).await
     } else {
         (StatusCode::FORBIDDEN, "This came from another site.").into_response()
     }
 }
 
-fn is_own(headers: &HeaderMap) -> bool {
-    let text = |name: HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or_default());
+fn is_own(request: &Request) -> bool {
+    let text = |name: HeaderName| {
+        let value = request.headers().get(name);
+        value.map(|value| value.to_str().unwrap_or_default())
+    };
     if let Some(site) = text(HeaderName::from_static("sec-fetch-site")) {
         return matches!(site, "same-origin" | "none");
     }
@@ -98,7 +103,9 @@ fn is_own(headers: &HeaderMap) -> bool {
         return true;
     };
     let host = origin.split_once("://").map(|(_, host)| host);
-    host.is_some() && host == text(header::HOST)
+    // HTTP/2 names the host in the request's own address.
+    let own = text(header::HOST).or_else(|| request.uri().authority().map(Authority::as_str));
+    host.is_some() && host == own
 }
 
 /// The arguments of a handler, one of them a [`Route`]: the first, or the last, which is where one that reads a form

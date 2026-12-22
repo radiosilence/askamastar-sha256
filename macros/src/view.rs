@@ -5,7 +5,8 @@
 //! askama reads them with.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::fmt::Display;
+use std::path::PathBuf;
 
 use askama_parser::{Ast, Node, Syntax};
 use proc_macro2::TokenStream;
@@ -18,18 +19,24 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
     let mut regions = Vec::new();
     let (mut seen, mut read) = (HashSet::new(), HashSet::new());
     // From the template to what it extends: a block it writes takes the place of the one it extends has.
-    let mut next = Some(path.value());
+    let mut next = Some(templates.join(path.value()));
     while let Some(file) = next.take() {
         if !read.insert(file.clone()) {
             break; // askama says what is wrong with a template that extends itself.
         }
-        let source = std::fs::read_to_string(templates.join(&file)).map_err(|e| {
-            let at = templates.join(&file);
-            Error::new(path.span(), format!("reading {}: {e}", at.display()))
-        })?;
-        let ast = Ast::from_str(&source, Some(Path::new(&file).into()), &Syntax::default())
-            .map_err(|e| Error::new(path.span(), format!("{file}: {e}")))?;
-        next = extends(ast.nodes()).map(ToOwned::to_owned);
+        let wrong = |e: &dyn Display| Error::new(path.span(), format!("{}: {e}", file.display()));
+        let source = std::fs::read_to_string(&file).map_err(|e| wrong(&e))?;
+        let ast = Ast::from_str(&source, Some(file.as_path().into()), &Syntax::default())
+            .map_err(|e| wrong(&e))?;
+        // askama looks beside the template first, then where all of them are.
+        next = extends(ast.nodes()).map(|parent| {
+            let beside = file.with_file_name(parent);
+            if beside.exists() {
+                beside
+            } else {
+                templates.join(parent)
+            }
+        });
         blocks(ast.nodes(), &mut |name, nodes| {
             if seen.insert(name.to_owned()) && is_element(nodes) {
                 regions.push(name.to_owned());
@@ -79,49 +86,48 @@ fn blocks<'a>(nodes: &[Box<Node<'a>>], found: &mut impl FnMut(&'a str, &[Box<Nod
 /// Stands in a template's text for what is only known as the page is drawn.
 const DRAWN: char = '\0';
 
-/// What a template writes itself, every branch of it one after another.
-fn text(nodes: &[Box<Node<'_>>], out: &mut String) {
+/// What a template writes itself: what it always does, or with `every` branch of its conditions and loops as well, one
+/// after another.
+fn text(nodes: &[Box<Node<'_>>], every: bool) -> String {
+    let mut out = String::new();
     for node in nodes {
         match &**node {
             Node::Lit(lit) => out.extend([*lit.lws, *lit.val, *lit.rws]),
             Node::Raw(raw) => out.extend([*raw.lit.lws, *raw.lit.val, *raw.lit.rws]),
             Node::Comment(_) => {}
-            Node::BlockDef(block) => text(&block.nodes, out),
-            Node::FilterBlock(block) => text(&block.nodes, out),
-            Node::If(of) => of
-                .branches
-                .iter()
-                .for_each(|branch| text(&branch.nodes, out)),
-            Node::Match(of) => of.arms.iter().for_each(|arm| text(&arm.nodes, out)),
-            Node::Loop(of) => {
-                text(&of.body, out);
-                text(&of.else_nodes, out);
+            Node::BlockDef(block) => out.push_str(&text(&block.nodes, every)),
+            Node::If(of) if every => out.extend(of.branches.iter().map(|b| text(&b.nodes, every))),
+            Node::Match(of) if every => out.extend(of.arms.iter().map(|a| text(&a.nodes, every))),
+            Node::Loop(of) if every => {
+                out.extend([&of.body, &of.else_nodes].map(|nodes| text(nodes, every)));
             }
             _ => out.push(DRAWN),
         }
     }
+    out.replace(|c: char| c.is_whitespace(), " ")
 }
 
-/// Whether a block is one element and nothing beside it, with an id the template writes itself. An id worked out as the
-/// page is drawn can change, and then nothing on the page answers to the new one; an element beside it without one would
-/// be sent, and dropped. A block this cannot tell of is not a region, which costs a larger patch and loses nothing.
+/// Whether a block is always one element and nothing beside it, with an id the template writes itself. Datastar would
+/// not find an element that was not there before, nor remove one that no longer is, nor place one that has no id. A
+/// block this cannot tell of is not a region, which costs a larger patch and loses nothing.
 fn is_element(nodes: &[Box<Node<'_>>]) -> bool {
-    let mut html = String::new();
-    text(nodes, &mut html);
-    let html = html.replace(|c: char| c.is_whitespace(), " ");
-    let html = html.trim();
+    let (always, html) = (text(nodes, false), text(nodes, true));
+    let (always, html) = (always.trim(), html.trim());
     let ends_name = |c: char| !(c.is_ascii_alphanumeric() || c == '-');
-    let Some((name, _)) = html
+    let Some((name, _)) = always
         .strip_prefix('<')
         .and_then(|rest| rest.split_once(ends_name))
     else {
         return false;
     };
-    let tag = html.split('>').next().unwrap_or_default();
+    let tag = always.split('>').next().unwrap_or_default();
     let id = tag
         .split_once(" id=\"")
         .and_then(|(_, rest)| rest.split_once('"'));
-    if name.is_empty() || !id.is_some_and(|(id, _)| !id.is_empty() && !id.contains(DRAWN)) {
+    if name.is_empty()
+        || !always.ends_with(&format!("</{name}>"))
+        || !id.is_some_and(|(id, _)| !id.is_empty() && !id.contains(DRAWN))
+    {
         return false;
     }
     // It ends where as many of its tags have closed as opened.
@@ -199,6 +205,10 @@ mod tests {
             r#"<b id="a">{% if b %}</b><b>{% endif %}</b>"#,
             r#"{% if a %}<p id="a">{% else %}<p id="a" class="b">{% endif %}</p>"#,
             r#"<input id="a">"#,
+            r#"{% if a %}<p id="a"></p>{% endif %}"#,
+            r#" {% for i in all %}<p id="a"></p>{% endfor %} "#,
+            r#"<p {% if a %} id="a"{% endif %}></p>"#,
+            r#"<p id="a">{% if a %}</p>{% endif %}"#,
         ] {
             assert!(!is_region(block), "{block}");
         }

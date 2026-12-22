@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Repairs</title>
+  {{ askamastar::head() }}
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body{{ askamastar::body() }}>
+  <header>
+    <h1>Repairs</h1>
+    <form{{ at.live_form() }} role="search">
+      <input type="search" name="{{ Board::Q }}" value="{{ at.q }}" placeholder="Find a bike or a job" aria-label="Find a bike or a job" autocomplete="off">
+      <noscript><button>Find</button></noscript>
+    </form>
+    <form{{ Add::at().form() }}>
+      <input name="{{ Add::BIKE }}" placeholder="Bike" aria-label="Bike" autocomplete="off" required>
+      <input name="{{ Add::WORK }}" placeholder="Work to do" aria-label="Work to do" autocomplete="off">
+      <button>Book in</button>
+    </form>
+  </header>
+  <main id="board" {% include "board/drag.html" %}>
+    {% for column in columns %}
+    <section>
+      <h2 id="{{ column.stage }}-name">{{ column.stage.name() }} <span id="{{ column.stage }}-count">{{ column.cards.len() }}</span></h2>
+      <ul id="{{ column.stage }}" aria-labelledby="{{ column.stage }}-name">
+        {% for card in column.cards %}{% include "board/card.html" %}{% endfor %}
+        <li class="end" data-place="{{ column.end() }}" aria-hidden="true"></li>
+      </ul>
+    </section>
+    {% endfor %}
+  </main>
+</body>
+</html>

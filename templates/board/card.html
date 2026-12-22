@@ -1,0 +1,12 @@
+{#- A button's place is the one it was drawn with, so pressing it twice does it once. -#}
+{% let repair = card.repair %}
+<li id="repair-{{ repair.id }}" draggable="true" data-place="{{ card.place }}" data-moves="{{ repair.moves }}">
+  <b>{{ repair.bike }}</b>
+  <p>{{ repair.work }}</p>
+  <div>
+    <form{{ Move::at(repair.id).form() }}>
+      {% for (to, label, arrow) in card.buttons() %}<button name="{{ Move::TO }}" value="{{ to }}"{% if to == card.place %} aria-disabled="true"{% endif %} aria-label="Move {{ repair.bike }} {{ label }}">{{ arrow }}</button>{% endfor %}
+    </form>
+    <form{{ Remove::at(repair.id).form() }}><button aria-label="Remove {{ repair.bike }}">Remove</button></form>
+  </div>
+</li>

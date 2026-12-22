@@ -195,6 +195,9 @@ And a change to a list of ten thousand rows, 2.7 MB of page:
 | A row added, by hand, the list | 2.7 MB | 2.5 ms |
 | A row added | 0.5 kB | 5.9 ms |
 
+In Chrome, one of those rows is changed 16 ms after the click that asked for it, and one is added in 22 ms, most of it
+the browser laying ten thousand rows out again. A thousand changed at once are sent as the list and take 170 ms.
+
 An update is about the size of the smallest that could be written by hand, without anybody working out what a change
 touches. It costs the server more to find, because the whole page is drawn to be sure that nothing else on it moved: of
 the 5.4 ms, 4 are drawing ten thousand rows. The markup a load has over the page by hand is the `<body>`'s attributes,

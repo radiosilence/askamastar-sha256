@@ -1,0 +1,1 @@
+- **A form posts to a struct.** `#[post]` makes a struct what a form says and where it goes. It works without scripts, Datastar posts it in place, and a POST from another site is refused.

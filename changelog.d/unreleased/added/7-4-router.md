@@ -1,0 +1,1 @@
+- **Routes are read off their handlers.** `RouterExt` puts pages and handlers on axum's `Router` with the path taken from the type, so it is written once.

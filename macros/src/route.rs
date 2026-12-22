@@ -1,0 +1,346 @@
+//! `#[get]` and `#[post]`: a struct whose fields are everything a request to one path says. A field the path names is
+//! read from it; the rest are the query of a GET, or the form of a POST.
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::ext::IdentExt as _;
+use syn::{
+    Error, Expr, Field, Fields, Ident, ItemStruct, LitStr, Result, Type, Visibility, parse_quote,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// A path in the pieces that write it: what is fixed, and the names between.
+struct Path {
+    fixed: Vec<String>,
+    params: Vec<String>,
+}
+
+/// The struct's fields by where they are read from.
+struct Shape {
+    /// In the order the path gives them, which is the order `at` takes them in.
+    params: Vec<(Ident, Type)>,
+    /// The others, each with the expression that makes its default.
+    rest: Vec<(Ident, Type, TokenStream)>,
+    /// A function for each `#[default(…)]`, which serde calls by name.
+    defaults: Vec<TokenStream>,
+}
+
+pub fn expand(method: Method, path: &LitStr, mut item: ItemStruct) -> Result<TokenStream> {
+    if !item.generics.params.is_empty() {
+        return Err(Error::new_spanned(
+            &item.generics,
+            "a route is a plain struct: its fields own what the address says",
+        ));
+    }
+    let Path { fixed, params } = parse(path)?;
+    let shape = shape(method, path, &params, &mut item)?;
+
+    let keys = shape
+        .rest
+        .iter()
+        .map(|(ident, ..)| ident.unraw().to_string());
+    let (filter, derives, own) = match method {
+        Method::Get => (
+            quote!(GET),
+            quote!(
+                ::core::clone::Clone,
+                ::askamastar::__private::serde::Serialize,
+            ),
+            address(path, &fixed, &shape, &item),
+        ),
+        Method::Post => (quote!(POST), quote!(), action(path, &fixed, &shape, &item)),
+    };
+    let extract = extract(
+        &item,
+        &shape,
+        method == Method::Post && !shape.rest.is_empty(),
+    );
+    // serde reads a unit struct from nothing alone, and an address may carry a query nobody asked for.
+    if matches!(item.fields, Fields::Unit) {
+        item.fields = Fields::Named(parse_quote!({}));
+        item.semi_token = None;
+    }
+    let name = &item.ident;
+    Ok(quote! {
+        #[derive(#derives ::askamastar::__private::serde::Deserialize)]
+        #[serde(crate = "::askamastar::__private::serde")]
+        #item
+
+        impl ::askamastar::Route for #name {
+            const PATH: &'static str = #path;
+            const METHOD: ::askamastar::__private::axum::routing::MethodFilter =
+                ::askamastar::__private::axum::routing::MethodFilter::#filter;
+            const KEYS: &'static [&'static str] = &[#(#keys),*];
+        }
+
+        #own
+        #extract
+    })
+}
+
+fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct) -> Result<Shape> {
+    let name = &item.ident;
+    let mut shape = Shape {
+        params: Vec::new(),
+        rest: Vec::new(),
+        defaults: Vec::new(),
+    };
+    if let Fields::Unnamed(fields) = &item.fields {
+        return Err(Error::new_spanned(
+            fields,
+            "a route's fields are named, as the address names them",
+        ));
+    }
+    for field in &mut item.fields {
+        let default = take_default(field)?;
+        let ident = field.ident.clone().expect("the fields are named");
+        let ty = field.ty.clone();
+        if params.contains(&ident.unraw().to_string()) {
+            if let Some(default) = default {
+                return Err(Error::new_spanned(
+                    default,
+                    format!("`{ident}` is in the path, so every address gives it"),
+                ));
+            }
+            shape.params.push((ident, ty));
+        } else if let Some(expr) = default {
+            let default = format_ident!("__default_{}", ident.unraw());
+            let at = format!("{name}::{default}");
+            field.attrs.push(parse_quote!(#[serde(default = #at)]));
+            shape
+                .defaults
+                .push(quote!(#[doc(hidden)] fn #default() -> #ty { #expr }));
+            shape.rest.push((ident, ty, quote!(Self::#default())));
+        } else {
+            // An address may leave out any of its search. A form says everything it was asked for, or is refused.
+            if method == Method::Get {
+                field.attrs.push(parse_quote!(#[serde(default)]));
+            }
+            let default = quote!(::core::default::Default::default());
+            shape.rest.push((ident, ty, default));
+        }
+    }
+    for param in params {
+        if !shape.params.iter().any(|(ident, _)| ident.unraw() == param) {
+            return Err(Error::new(
+                path.span(),
+                format!("`{{{param}}}` is not a field of `{name}`"),
+            ));
+        }
+    }
+    shape
+        .params
+        .sort_by_key(|(ident, _)| params.iter().position(|param| ident.unraw() == param));
+    Ok(shape)
+}
+
+/// What a page's address has: itself from its parameters, itself with a field changed, and itself written out.
+fn address(path: &LitStr, fixed: &[String], shape: &Shape, item: &ItemStruct) -> TokenStream {
+    let (name, vis) = (&item.ident, &item.vis);
+    let (idents, args, consts) = (shape.idents(), shape.args(), shape.consts(vis));
+    let defaults = &shape.defaults;
+    let write = write_path(fixed, &idents, |ident| quote!(&self.#ident));
+    let plain = shape
+        .rest
+        .iter()
+        .map(|(ident, _, default)| quote!(#ident: #default));
+    let plain = plain.collect::<Vec<_>>();
+    let setters = shape.rest.iter().map(|(ident, ty, _)| {
+        let doc = format!("The same address with another `{}`.", ident.unraw());
+        quote! {
+            #[doc = #doc]
+            #[must_use]
+            #vis fn #ident(&self, #ident: impl ::askamastar::Arg<#ty>) -> Self {
+                Self { #ident: ::askamastar::Arg::arg(#ident), ..::core::clone::Clone::clone(self) }
+            }
+        }
+    });
+    let doc = format!("The address `{}`.", path.value());
+    quote! {
+        #[allow(dead_code, clippy::needless_update)]
+        impl #name {
+            #[doc = #doc]
+            #[must_use]
+            #vis fn at(#(#args),*) -> Self {
+                Self { #(#idents: ::askamastar::Arg::arg(#idents),)* #(#plain,)* }
+            }
+            #(#setters)*
+            #(#consts)*
+            #(#defaults)*
+        }
+
+        impl ::askamastar::Address for #name {
+            fn path(&self) -> ::std::string::String { #write }
+            fn plain(&self) -> Self {
+                Self { #(#idents: ::core::clone::Clone::clone(&self.#idents),)* #(#plain,)* }
+            }
+        }
+
+        impl ::core::fmt::Display for #name {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(&::askamastar::__private::address(self))
+            }
+        }
+    }
+}
+
+/// What an action has: where to post, from its parameters. The rest of it is the form's to say.
+fn action(path: &LitStr, fixed: &[String], shape: &Shape, item: &ItemStruct) -> TokenStream {
+    let (name, vis) = (&item.ident, &item.vis);
+    let (idents, args, consts) = (shape.idents(), shape.args(), shape.consts(vis));
+    let defaults = &shape.defaults;
+    let types = shape.params.iter().map(|(_, ty)| ty);
+    let write = write_path(fixed, &idents, |ident| quote!(&#ident));
+    let doc = format!("The address `{}`.", path.value());
+    quote! {
+        #[allow(dead_code)]
+        impl #name {
+            #[doc = #doc]
+            #[must_use]
+            #vis fn at(#(#args),*) -> ::askamastar::Action {
+                #(let #idents: #types = ::askamastar::Arg::arg(#idents);)*
+                ::askamastar::__private::action(#write)
+            }
+            #(#consts)*
+            #(#defaults)*
+        }
+    }
+}
+
+/// The extractor. Only a route that reads a body has to be its handler's last argument.
+fn extract(item: &ItemStruct, shape: &Shape, reads_form: bool) -> TokenStream {
+    let name = &item.ident;
+    let axum = quote!(::askamastar::__private::axum);
+    if reads_form {
+        // The path is read alone first: one that does not parse is a place that is not there, whatever the form says.
+        let params = item.fields.iter().filter(|field| {
+            let names = |(ident, _): &(Ident, Type)| Some(ident) == field.ident.as_ref();
+            shape.params.iter().any(names)
+        });
+        quote! {
+            impl<S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequest<S> for #name {
+                type Rejection = ::askamastar::Refused;
+                async fn from_request(
+                    request: #axum::extract::Request,
+                    _: &S,
+                ) -> ::core::result::Result<Self, Self::Rejection> {
+                    #[allow(dead_code)]
+                    #[derive(::askamastar::__private::serde::Deserialize)]
+                    #[serde(crate = "::askamastar::__private::serde")]
+                    struct Path { #(#params),* }
+                    ::askamastar::__private::from_form::<Self, Path>(request).await
+                }
+            }
+        }
+    } else {
+        quote! {
+            impl<S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequestParts<S> for #name {
+                type Rejection = ::askamastar::Refused;
+                async fn from_request_parts(
+                    parts: &mut #axum::http::request::Parts,
+                    _: &S,
+                ) -> ::core::result::Result<Self, Self::Rejection> {
+                    ::askamastar::__private::from_address(parts).await
+                }
+            }
+        }
+    }
+}
+
+impl Shape {
+    fn idents(&self) -> Vec<&Ident> {
+        self.params.iter().map(|(ident, _)| ident).collect()
+    }
+
+    /// The arguments of `at`.
+    fn args(&self) -> Vec<TokenStream> {
+        let args = self.params.iter();
+        args.map(|(ident, ty)| quote!(#ident: impl ::askamastar::Arg<#ty>))
+            .collect()
+    }
+
+    /// The names the other fields are sent under.
+    fn consts(&self, vis: &Visibility) -> Vec<TokenStream> {
+        let consts = self.rest.iter().map(|(ident, ..)| {
+            let key = ident.unraw().to_string();
+            let name = Ident::new(&key.to_uppercase(), ident.span());
+            let doc = format!("The name `{key}` is sent under, for a form's field.");
+            quote!(#[doc = #doc] #vis const #name: &'static str = #key;)
+        });
+        consts.collect()
+    }
+}
+
+/// The expression that writes the path, each parameter encoded where the path names it.
+fn write_path(
+    fixed: &[String],
+    params: &[&Ident],
+    value: impl Fn(&Ident) -> TokenStream,
+) -> TokenStream {
+    let mut pieces = Vec::new();
+    for (i, text) in fixed.iter().enumerate() {
+        pieces.push(quote!(path.push_str(#text);));
+        if let Some(param) = params.get(i) {
+            let value = value(param);
+            pieces.push(quote!(::askamastar::__private::segment(&mut path, #value);));
+        }
+    }
+    quote!({ let mut path = ::std::string::String::new(); #(#pieces)* path })
+}
+
+/// The `#[default(…)]` of `field`, taken off it.
+fn take_default(field: &mut Field) -> Result<Option<Expr>> {
+    let mut default = None;
+    for attr in &field.attrs {
+        if attr.path().is_ident("default") {
+            default = Some(attr.parse_args()?);
+        }
+    }
+    field.attrs.retain(|attr| !attr.path().is_ident("default"));
+    Ok(default)
+}
+
+fn parse(path: &LitStr) -> Result<Path> {
+    let text = path.value();
+    let wrong = |why: &str| Err(Error::new(path.span(), why));
+    let Some(segments) = text.strip_prefix('/') else {
+        return wrong("a path starts with `/`");
+    };
+    let mut fixed = vec![String::new()];
+    let mut params = Vec::new();
+    for (i, segment) in segments.split('/').enumerate() {
+        fixed.last_mut().expect("it starts with one").push('/');
+        if let Some(param) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            if syn::parse_str::<Ident>(param).is_err() {
+                return wrong(
+                    "a parameter is a field's name in braces, and a whole segment of the path",
+                );
+            }
+            if params.iter().any(|seen| seen == param) {
+                return wrong("the path names a parameter twice");
+            }
+            params.push(param.to_owned());
+            fixed.push(String::new());
+        } else if segment.is_empty() && (i > 0 || segments.len() > 1) {
+            return wrong("a path has no empty segment, and none at its end");
+        } else if segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+        {
+            fixed
+                .last_mut()
+                .expect("it starts with one")
+                .push_str(segment);
+        } else {
+            return wrong(
+                "a segment is a `{parameter}`, or letters, digits, `-`, `.`, `_` and `~`",
+            );
+        }
+    }
+    Ok(Path { fixed, params })
+}

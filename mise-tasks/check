@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="What CI checks, short of the audit"
+#
+# What CI checks, short of the audit: format, lint with warnings as errors, tests,
+# docs, the changelog, the workflows and the scripts.
+set -euo pipefail
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
+mise run changelog --lint
+actionlint
+find mise-tasks -type f -exec shellcheck {} +

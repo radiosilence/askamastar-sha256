@@ -117,7 +117,7 @@ const ATTRIBUTES: &str = concat!(
     r#" : type == 'datastar-go' ? el.leave(new URL(argsRaw.to, location), argsRaw.afresh)"#,
     r#" : page && !argsRaw.elements.includes(' data-at=') ? evt.stopImmediatePropagation()"#,
     r#" : evt.detail.el == el && type == 'datastar-patch-elements' && (!page || el.by == 'typing' || argsRaw.elements"#,
-    r#".includes(' data-at=' + JSON.stringify(el.dataset.at.replaceAll('&amp;', '&amp;#38;')))) && el.hold(true))"#,
+    r#".includes(' data-at=' + JSON.stringify(el.dataset.at.replaceAll('&amp;', '&amp;' + '#38;')))) && el.hold(true))"#,
     r#"(evt.detail, el.sent.get(evt.detail.el), evt.detail.type == 'datastar-patch-elements'"#,
     r#" && evt.detail.argsRaw.elements?.includes('</body>'))""#,
     r#" data-on:datastar-fetch="(({type, el: from, argsRaw}) => (from == el && (type.startsWith('datastar-')"#,

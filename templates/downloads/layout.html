@@ -10,7 +10,7 @@
 <body{{ askamastar::body() }}>
   <header>
     <a{{ Downloads::at().link() }}>Downloads</a>
-    {% block overall %}<p id="overall">{{ layout.overall.under_way }} under way{% if layout.overall.attention > 0 %}, {{ layout.overall.attention }} to look at{% endif %}</p>{% endblock %}
+    {% block overall %}<p id="overall">{% if layout.overall.under_way > 0 %}{{ layout.overall.under_way }} under way{% endif %}</p>{% endblock %}
   </header>
   <main>{% block main %}{% endblock %}</main>
 </body>

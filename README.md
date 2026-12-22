@@ -229,6 +229,8 @@ needs a button to be sent by, which can go in a `<noscript>`.
 - What is inside an `<svg>`, a `<math>`, a `<pre>` or a `<template>` is not sent alone, and neither is an element whose
   end tag is left out or whose `id` is anything but ASCII letters, digits and `-_.:`. What is around it is.
 - A list whose items change places is sent whole.
+- `Cx` is read when a page opens, and again when an action's answer sets a cookie. What else can change while the page is
+  open, such as a session kept on the server, is read in `load`.
 - A server keeps the last drawing of each open page that has `changes`, so ten thousand rows are about 3 MB a viewer.
 - Behind a proxy, `Host` has to be passed on unchanged: where a browser does not send `Sec-Fetch-Site`, as on plain HTTP,
   it is what a POST's `Origin` is compared with.

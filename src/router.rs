@@ -114,7 +114,14 @@ fn told(mut response: Response) -> Response {
     else {
         return response;
     };
-    let event = format!("event: datastar-go\ndata: to {to}\n\n");
+    // A page's stream was opened with the cookies there were, and goes on drawing by those.
+    let sets_cookie = response.headers().contains_key(header::SET_COOKIE);
+    let afresh = if sets_cookie {
+        "data: afresh true\n"
+    } else {
+        ""
+    };
+    let event = format!("event: datastar-go\ndata: to {to}\n{afresh}\n");
     // The rest of the answer stands, a cookie it sets above all.
     *response.status_mut() = StatusCode::OK;
     *response.body_mut() = Body::from(event);

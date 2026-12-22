@@ -62,7 +62,8 @@ pub trait Page: Address + Send + Sync + 'static {
     /// as it was loaded.
     ///
     /// They have to include what the page's own actions change. An action that leads to the page it is on is not followed
-    /// by another load: these are what show what it did.
+    /// by another load, unless its answer sets a cookie: these are what show what it did. `cx` is read from the request
+    /// once, when the page opens, so what an action may change is read in [`load`](Self::load) instead.
     fn changes(&self, cx: &Self::Cx) -> Option<Changes> {
         let _ = cx;
         None

@@ -28,6 +28,8 @@ Tests cover what the server sends, not what a browser does with it. After a chan
 - typing quickly in a live search, and following a link before the last letter has settled;
 - following a link while a slow action is under way, which should stay where it leads, with nothing said on that page about the action;
 - an action that leads to the live page it is on, which should show what it did from the stream, and the same with the server restarted just before, which should fetch the page;
+- the same with an answer that sets a cookie the page shows, and with a login in front of the action, which should be reached;
+- a row of a table changing along with something outside the table;
 - pressing a slow action twice, one that answers with an error, and one that leads to the page it is on, which should not be left busy;
 - two forms that post to one address, the second sent before the first is answered;
 - two forms that lead to different pages, the second sent before the first is answered, which should end where the second leads;

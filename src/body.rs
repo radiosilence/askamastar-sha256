@@ -34,7 +34,9 @@ const SEEN: &str = "data-seen=\"\"";
 ///   again when it ends, with the version the last event brought. It returns nothing, since what waits for a visit
 ///   would otherwise wait for the stream.
 /// - `told` is whether the page's own stream shows what an action did, so that an answer leading to the page the person is
-///   on needs no visit. Not when the stream is between tries, or has been quiet for longer than its heartbeat.
+///   on needs no visit. Not when the stream is between tries, or has been quiet for longer than its heartbeat. Nor is it
+///   asked when the page has to be read `afresh`: the answer set a cookie, which the stream was opened without, or was
+///   a whole page.
 /// - `send` posts a form for [`Action::form`](crate::Action::form), once however the connection fares, and then goes
 ///   where the `answer` says, unless the person has gone elsewhere since: followed a link, gone back, typed a search,
 ///   or been taken to another page by another form. A visit that only shows what another form did is not that. Datastar checks the form again, whatever
@@ -77,7 +79,7 @@ const ATTRIBUTES: &str = concat!(
     r#" el.follow = () => (el.following?.abort(), el.following = new AbortController(), el.at = el.dataset.at,"#,
     r#" el.heard = Date.now(), el.lost = false, 'live' in el.dataset && void @get(el.at, {headers: {'last-event-id': el.dataset.seen},"#,
     r#" retry: 'always', retryMaxCount: Infinity, requestCancellation: el.following}));"#,
-    r#" el.leave = to => to.origin == location.origin ? el.told(to) || el.visit(to.href, 'answer')"#,
+    r#" el.leave = (to, afresh) => to.origin == location.origin ? !afresh && el.told(to) || el.visit(to.href, 'answer')"#,
     r#" : to.protocol == 'javascript:' || location.assign(to.href);"#,
     r#" el.told = to => to.href == new URL(el.dataset.at, location) && el.here() == el.dataset.at"#,
     r#" && 'live' in el.dataset && !el.ariaBusy && !el.lost && Date.now() - el.heard < 20000;"#,
@@ -85,7 +87,7 @@ const ATTRIBUTES: &str = concat!(
     r#" el.sent.set(form, sent), form.ariaBusy = true, form.removeAttribute('data-failed'),"#,
     r#" form.noValidate = true, post({contentType: 'form', retry: 'never', requestCancellation: 'disabled'})"#,
     r#".catch(() => sent.failed = true)"#,
-    r#".then(() => sent.to && sent.moves == el.moves && el.leave(new URL(sent.to, sent.from)))"#,
+    r#".then(() => sent.to && sent.moves == el.moves && el.leave(new URL(sent.to, sent.from), sent.afresh))"#,
     r#".then(() => el.sent.get(form) == sent && (el.sent.delete(form), form.ariaBusy = null,"#,
     r#" sent.failed ? form.setAttribute('data-failed', '') : sent.to && el.reset(form))),"#,
     r#" form.noValidate = checks))"#,
@@ -103,9 +105,9 @@ const ATTRIBUTES: &str = concat!(
     r#" : (el.y = evt.state?.y, el.visit(el.here(), 'back'))""#,
     r#" data-on:scroll__window__debounce.200ms="el.keep()""#,
     r#" data-on:datastar-fetch__capture="(({type, argsRaw}, sent, page) => sent"#,
-    r#" ? type == 'error' ? sent.failed = true : type == 'datastar-go' ? sent.to = argsRaw.to"#,
-    r#" : page && (sent.to = el.dataset.at, evt.stopImmediatePropagation())"#,
-    r#" : type == 'datastar-go' ? el.leave(new URL(argsRaw.to, location))"#,
+    r#" ? type == 'error' ? sent.failed = true : type == 'datastar-go' ? (sent.to = argsRaw.to, sent.afresh = argsRaw.afresh)"#,
+    r#" : page && (sent.to = el.dataset.at, sent.afresh = true, evt.stopImmediatePropagation())"#,
+    r#" : type == 'datastar-go' ? el.leave(new URL(argsRaw.to, location), argsRaw.afresh)"#,
     r#" : page && !argsRaw.elements.includes(' data-at=') && evt.stopImmediatePropagation())"#,
     r#"(evt.detail, el.sent.get(evt.detail.el), evt.detail.type == 'datastar-patch-elements'"#,
     r#" && evt.detail.argsRaw.elements?.includes('</body>'))""#,

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Check in Chrome what a browser does with the page"
+#
+# The tests in tests/browser/, each with a Chrome of its own, four at a time. CHROME says where it is, if it is not where
+# it is usually installed.
+set -euo pipefail
+cargo test --locked --test browser -- --ignored --test-threads=4 "$@"

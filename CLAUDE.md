@@ -15,33 +15,21 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 - **An address round-trips.** What `Display` writes, the extractor reads back as the same value, whatever the text; tested in `tests/routes.rs`.
 - **What is sent makes the page as it is.** The page is drawn whole at each change, and `Drawn::next` sends elements only if doing what it says to the old page makes the new one, space left by what was removed aside; tested in `src/view.rs` against thousands of generated pages.
 - **No address and no text reaches an expression.** The attributes in `src/body.rs` are constant, and read `data-at`, `action` and `href`; tested in `tests/notes.rs`.
+- **What is kept is the browser's.** An element under `keep()` is not compared, and is not touched while its page is open; tested in `src/keep.rs` and `tests/browser/`.
 - **It works without scripts.** Every link has an `href` and every form an `action`; tested in `tests/notes.rs`.
 - **The page goes where an action's answer says as it goes anywhere else.** An action sent in place is told its redirect in an event, not redirected, since `fetch` would hide where it ended and could not leave the site; tested in `tests/routes.rs`.
 - **The browser is sent no script but Datastar.** Behaviour is attributes on `<body>` and on forms.
 
 ## Changing the attributes
 
-Tests cover what the server sends, not what a browser does with it. After a change to `src/body.rs` or `Action::form`, check in a browser, with the notes example or an application of your own:
+`mise run browser` checks what a browser does with them, in Chrome with a real mouse and keyboard, and CI runs it on every
+change. Each test in `tests/browser/main.rs` is something that has been wrong or could be. A change to `src/body.rs`,
+`src/keep.rs` or `Action::form` that no test there would notice breaking adds one.
 
-- links, back and forward, with the scroll where it was left and no text left in a field from the page before;
-- going back and then forward before the page before has come, which should stay;
-- typing quickly in a live search, and following a link before the last letter has settled;
-- following a link while a slow action is under way, which should stay where it leads, with nothing said on that page about the action;
-- an action that leads to the live page it is on, which should show what it did from the stream, and the same with the server restarted just before, which should fetch the page;
-- the same with an answer that sets a cookie the page shows, and with a login in front of the action, which should be reached;
-- a row of a table changing along with something outside the table;
-- pressing a slow action twice, one that answers with an error, and one that leads to the page it is on, which should not be left busy;
-- two forms that post to one address, the second sent before the first is answered;
-- two forms that lead to different pages, the second sent before the first is answered, which should end where the second leads;
-- typing in a live search just before an action is answered, which should still search;
-- an action that leads to another site, and one that a login in front of it answers;
-- a link to something that is not a page, such as a file or a redirect to another site, with the page changing meanwhile;
-- adding a note with a second window open, and deleting one from its own page, which should lead to the board;
-- restarting the server with a page open that has had live updates.
+Use its `press`, `write` and `go`, not a script's `.click()` or `history.back()`: Chrome skips history entries made
+without a real click.
 
-Chrome skips history entries made without a real click, so a script calling `.click()` does not stand in for a mouse there.
-
-They depend on the `evt.detail` of `datastar-fetch` events, on Datastar passing on events of its own prefix that it does not know (`datastar-go`), and on its `retry` and `requestCancellation` options. Check those against the release notes when `askama_datastar` moves to a new Datastar.
+The attributes depend on the `evt.detail` of `datastar-fetch` events, on Datastar passing on events of its own prefix that it does not know (`datastar-go`), and on its `retry` and `requestCancellation` options. Check those against the release notes when `askama_datastar` moves to a new Datastar.
 
 ## Macros
 
@@ -61,6 +49,7 @@ askama-analyzer reads `#[view("…")]` by its name and has its generated code re
 
 ```sh
 mise run check   # format, clippy, tests, docs, changelog, actionlint, shellcheck
+mise run browser # what a browser does with a page, in Chrome
 mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 ```
 
@@ -77,10 +66,12 @@ mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 | `src/view.rs` | `View` and `Drawn`: comparing two drawings, and what an open page is sent |
 | `src/parts.rs` | Reading the elements with an `id` out of a drawing |
 | `src/body.rs` | `head` and `body`: everything the browser is given |
+| `src/keep.rs` | `keep`, and a page's markup without what is kept |
 | `src/here.rs` | The page being drawn, for `aria-current` and `body` |
 | `src/router.rs` | `RouterExt`: pages and handlers on axum's router, the origin check, and how an action sent in place is told where to go |
 | `examples/notes.rs` | A whole application in one file; `tests/notes.rs` runs it |
 | `examples/downloads/` | A larger one, for what a live queue asks of a page; `tests/downloads.rs` runs it |
 | `benches/plain.rs` | The downloads example's list beside the same page wired by hand, for the README's figures |
 | `benches/rows.rs` | One change among ten thousand rows, the same way |
-| `tests/client/` | A browser with a page open, for both |
+| `tests/client/` | A browser with a page open, as far as a server can tell, for both |
+| `tests/browser/` | Chrome, and an application with something on it for each thing a browser could get wrong |

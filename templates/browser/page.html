@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>{{ heading }}</title>
+    {{ askamastar::head() }}
+    <style>
+      body { margin: 0; padding: 0 22rem 0 1rem }
+      aside { position: fixed; inset: 0 0 auto auto; width: 20rem }
+      #items li { height: 5rem }
+    </style>
+  </head>
+  <body{{ askamastar::body() }}>
+    <h1 id="heading">{{ heading }}</h1>
+    <aside>
+      <nav>
+        <a id="to-home"{{ Home::at().link() }}>Home</a>
+        <a id="to-plain"{{ Plain::at().link() }}>Plain</a>
+        <a id="to-third"{{ Third::at().link() }}>Third</a>
+        <a id="to-slow"{{ Slow::at().link() }}>Slow</a>
+        <a id="to-file" href="/file" data-visit>A file</a>
+        <a id="to-away" href="/away" data-visit>Another site</a>
+      </nav>
+      <form id="search"{{ home.live_form() }}><input name="{{ Home::Q }}" value="{{ home.q }}" aria-label="Search"></form>
+      {%- for button in buttons %}
+      <form id="{{ button.id }}"{{ Do::at().form() }}>
+        <input type="hidden" name="{{ Do::NAME }}" value="{{ button.id }}">
+        <input type="hidden" name="{{ Do::MS }}" value="{{ button.ms }}">
+        <input type="hidden" name="{{ Do::TO }}" value="{{ button.to }}">
+        <button>{{ button.id }}</button>
+      </form>
+      {%- endfor %}
+      <form id="say"{{ Do::at().form() }}>
+        <input type="hidden" name="{{ Do::TO }}" value="/">
+        <input name="{{ Do::NAME }}" aria-label="Say">
+        <button>Say</button>
+      </form>
+      <form id="gate"{{ Gate::at().form() }}><button>Gate</button></form>
+      <div id="kept"{{ askamastar::keep() }} data-drawn="{{ drawn }}">
+        <button id="read" type="button" data-on:click="@get('/into')">Read</button>
+        <dialog><p id="said">as drawn</p></dialog>
+      </div>
+      <ul id="done">{% for name in done %}<li>{{ name }}</li>{% endfor %}</ul>
+    </aside>
+    <ul id="items">
+      {%- for item in items %}
+      <li id="item-{{ item }}">item {{ item }}.</li>
+      {%- endfor %}
+    </ul>
+  </body>
+</html>

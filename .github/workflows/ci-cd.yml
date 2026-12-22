@@ -165,6 +165,9 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --locked --workspace --no-fail-fast
+      # In the Chrome the runner has.
+      - if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: ./mise-tasks/browser
       # What docs.rs will build, with broken intra-doc links as errors.
       - if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         env:

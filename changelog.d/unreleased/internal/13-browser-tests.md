@@ -1,0 +1,1 @@
+- **Browser tests.** `mise run browser` checks in Chrome what a browser does with a page: links, the history, searches, actions and reconnecting. CI runs it on every change, in place of a list to work through by hand.

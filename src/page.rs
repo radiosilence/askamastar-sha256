@@ -60,6 +60,9 @@ pub trait Page: Address + Send + Sync + 'static {
     /// When what it shows may have changed. An open page is loaded again at each, four times a second at most, and sent
     /// what differs; a change that touches nothing on the page sends nothing. `None`, the default, is a page that stays
     /// as it was loaded.
+    ///
+    /// They have to include what the page's own actions change. An action that leads to the page it is on is not followed
+    /// by another load: these are what show what it did.
     fn changes(&self, cx: &Self::Cx) -> Option<Changes> {
         let _ = cx;
         None

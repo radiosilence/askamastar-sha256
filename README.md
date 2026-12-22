@@ -169,6 +169,8 @@ needs a button to be sent by, which can go in a `<noscript>`.
   `<input type="hidden">`.
 - An action that answers with an error leaves the page as it is, and marks its form with `data-failed`. A form with
   mistakes worth explaining redirects to a page that explains them, with what was typed in its address.
+- An action leads off the site with a 303, as `Redirect::to` answers. A 307 or a 308 posts the form again, which a script
+  cannot do to another site.
 - What somebody has opened on the page, such as a `<details>`, is not in its address, so an update closes it unless the
   element has `data-preserve-attr="open"`.
 - A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.

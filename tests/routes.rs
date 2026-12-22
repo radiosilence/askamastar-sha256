@@ -232,6 +232,33 @@ async fn an_answer_in_place_keeps_its_cookies_and_can_lead_off_the_site() {
     );
 }
 
+#[tokio::test]
+async fn an_answer_in_place_leads_wherever_a_browser_would_go() {
+    #[post("/tag/{status}")]
+    struct Tag {
+        status: u16,
+    }
+    async fn tag(Tag { status }: Tag) -> impl IntoResponse {
+        let status = StatusCode::from_u16(status).unwrap();
+        let to = axum::http::HeaderValue::from_bytes("/tags/café".as_bytes());
+        (status, [("location", to.unwrap())])
+    }
+    let app: Router = Router::new().handle(tag);
+    for (status, answered) in [(301, 200), (302, 200), (303, 200), (307, 307), (308, 308)] {
+        let request = Request::post(format!("/tag/{status}")).header("datastar-request", "true");
+        let request = request.body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), answered);
+        if answered == 200 {
+            let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            assert_eq!(
+                body,
+                "event: datastar-go\ndata: to /tags/café\n\n".as_bytes()
+            );
+        }
+    }
+}
+
 /// Each of these is a name the generated code might have used for itself.
 #[test]
 fn a_route_can_have_fields_and_types_of_any_name() {

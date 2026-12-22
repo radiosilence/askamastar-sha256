@@ -99,11 +99,19 @@ async fn act(request: Request, next: Next) -> Response {
 /// `fetch` would follow the redirect itself, to a page Datastar cannot say the address of, and would fail if it left
 /// the site.
 ///
+/// A 307 or a 308 asks for the form to be posted again, which `fetch` does and a visit would not.
+///
 /// Datastar passes on any event whose name starts with its own, and does nothing with those it does not know.
 fn told(mut response: Response) -> Response {
-    let is_redirect = [StatusCode::SEE_OTHER, StatusCode::FOUND].contains(&response.status());
+    let is_redirect = matches!(
+        response.status(),
+        StatusCode::SEE_OTHER | StatusCode::FOUND | StatusCode::MOVED_PERMANENTLY
+    );
     let to = response.headers().get(header::LOCATION);
-    let Some(to) = to.filter(|_| is_redirect).and_then(|to| to.to_str().ok()) else {
+    let Some(to) = to
+        .filter(|_| is_redirect)
+        .and_then(|to| std::str::from_utf8(to.as_bytes()).ok())
+    else {
         return response;
     };
     let event = format!("event: datastar-go\ndata: to {to}\n\n");

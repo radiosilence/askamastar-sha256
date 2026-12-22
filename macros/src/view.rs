@@ -16,9 +16,8 @@ use syn::{Error, ItemStruct, LitStr, Result};
 pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
     let root = std::env::var("CARGO_MANIFEST_DIR").map_or_else(|_| PathBuf::new(), PathBuf::from);
     let templates = root.join("templates");
-    let mut regions = Vec::new();
-    let (mut seen, mut read) = (HashSet::new(), HashSet::new());
-    let mut foreign = HashSet::new();
+    let mut found = Found::default();
+    let mut read = HashSet::new();
     // From the template to what it extends: a block it writes takes the place of the one it extends has.
     let mut next = Some(templates.join(path.value()));
     while let Some(file) = next.take() {
@@ -38,17 +37,9 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
                 templates.join(parent)
             }
         });
-        blocks(ast.nodes(), &mut false, &mut |name, nodes, in_foreign| {
-            if in_foreign {
-                foreign.insert(name.to_owned());
-            }
-            if seen.insert(name.to_owned()) && is_element(nodes) {
-                regions.push(name.to_owned());
-            }
-        });
+        found.read(ast.nodes(), None, &mut String::new());
     }
-    // Any of the templates may be the one that puts the block inside a drawing.
-    regions.retain(|region| !foreign.contains(region));
+    let regions = found.regions();
 
     let name = &item.ident;
     let (generics, types, bounds) = item.generics.split_for_impl();
@@ -78,30 +69,78 @@ fn extends<'a>(nodes: &[Box<Node<'a>>]) -> Option<&'a str> {
     })
 }
 
-/// Every block in `nodes`, the ones inside others too, and whether each is inside a drawing. A block inside a condition
-/// or a loop is not looked for: what is around it decides whether it is on the page at all, so it is not a region of its
-/// own.
-///
-/// An element of an `<svg>` or a `<math>` sent by itself is read as HTML, and draws nothing, so `foreign` is kept as the
-/// template goes in and out of them.
-fn blocks<'a>(
-    nodes: &[Box<Node<'a>>],
-    foreign: &mut bool,
-    found: &mut impl FnMut(&'a str, &[Box<Node<'a>>], bool),
-) {
-    for node in nodes {
-        if let Node::BlockDef(block) = &**node {
-            found(*block.name, &block.nodes, *foreign);
-            blocks(&block.nodes, foreign, found);
-        } else {
-            let html = text(std::slice::from_ref(node), true).to_ascii_lowercase();
-            let opened = html.rfind("<svg").max(html.rfind("<math"));
-            let closed = html.rfind("</svg").max(html.rfind("</math"));
-            if opened != closed {
-                *foreign = opened > closed;
+/// The blocks of a template and of those it extends, read in that order.
+#[derive(Default)]
+struct Found {
+    /// Those that are one element, of the blocks as they are drawn.
+    elements: Vec<String>,
+    seen: HashSet<String>,
+    /// Those some template puts inside a drawing.
+    drawn: HashSet<String>,
+    /// Each block that is inside another, and the other.
+    inside: Vec<(String, String)>,
+}
+
+impl Found {
+    /// Every block in `nodes`, the ones inside others too. A block inside a condition or a loop is not looked for: what
+    /// is around it decides whether it is on the page at all, so it is not a region of its own.
+    fn read(&mut self, nodes: &[Box<Node<'_>>], within: Option<&str>, before: &mut String) {
+        for node in nodes {
+            let Node::BlockDef(block) = &**node else {
+                before.push_str(&text(std::slice::from_ref(node), true));
+                continue;
+            };
+            let name = *block.name;
+            if let Some(within) = within {
+                self.inside.push((name.to_owned(), within.to_owned()));
             }
+            if in_drawing(before) {
+                self.drawn.insert(name.to_owned());
+            }
+            if self.seen.insert(name.to_owned()) && is_element(&block.nodes) {
+                self.elements.push(name.to_owned());
+            }
+            self.read(&block.nodes, Some(name), before);
         }
     }
+
+    /// The blocks that can be sent alone. An element of an `<svg>` or a `<math>` sent by itself is read as HTML and
+    /// draws nothing. The template that puts a block in a drawing may not be the one that puts another in the block.
+    fn regions(mut self) -> Vec<String> {
+        loop {
+            let known = self.drawn.len();
+            for (block, within) in &self.inside {
+                if self.drawn.contains(within) {
+                    self.drawn.insert(block.clone());
+                }
+            }
+            if self.drawn.len() == known {
+                break;
+            }
+        }
+        self.elements.retain(|block| !self.drawn.contains(block));
+        self.elements
+    }
+}
+
+/// Whether what follows `html` is inside an `<svg>` or a `<math>`. One left open in either branch of a condition counts,
+/// which costs a larger patch and loses nothing.
+fn in_drawing(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    let mut open = 0_usize;
+    for (at, _) in html.match_indices('<') {
+        let tag = html[at + 1..].split('>').next().unwrap_or_default();
+        let name = tag.split([' ', '/']).find(|part| !part.is_empty());
+        if !matches!(name, Some("svg" | "math")) {
+            continue;
+        }
+        if tag.starts_with('/') {
+            open = open.saturating_sub(1);
+        } else if !tag.ends_with('/') {
+            open += 1;
+        }
+    }
+    open > 0
 }
 
 /// Stands in a template's text for what is only known as the page is drawn.
@@ -181,17 +220,20 @@ fn is_element(nodes: &[Box<Node<'_>>]) -> bool {
 mod tests {
     use askama_parser::{Ast, Syntax};
 
-    use super::{blocks, is_element};
+    use super::Found;
+
+    /// Of the first, which extends the second, and so on.
+    fn regions_of(templates: &[&str]) -> Vec<String> {
+        let mut found = Found::default();
+        for template in templates {
+            let ast = Ast::from_str(template, None, &Syntax::default()).unwrap();
+            found.read(ast.nodes(), None, &mut String::new());
+        }
+        found.regions()
+    }
 
     fn regions(template: &str) -> Vec<String> {
-        let ast = Ast::from_str(template, None, &Syntax::default()).unwrap();
-        let mut found = Vec::new();
-        blocks(ast.nodes(), &mut false, &mut |name, nodes, foreign| {
-            if is_element(nodes) && !foreign {
-                found.push(name.to_owned());
-            }
-        });
-        found
+        regions_of(&[template])
     }
 
     fn is_region(block: &str) -> bool {
@@ -250,5 +292,30 @@ mod tests {
             <svg>{% if c %}<g>{% endif %}{% block line %}<g id="line"></g>{% endblock %}</svg>
             {% block after %}<p id="after"></p>{% endblock %}"#;
         assert_eq!(regions(template), ["chart", "after"]);
+    }
+
+    #[test]
+    fn a_drawing_inside_a_drawing_does_not_end_it() {
+        let block = r#"{% block it %}<g id="it"></g>{% endblock %}"#;
+        for (before, is_region) in [
+            (r#"<svg><svg class="icon"></svg>"#, false),
+            (r#"<svg class="{{ a }}"/>"#, true),
+            ("<SVG>", false),
+            ("<svg></svg>", true),
+        ] {
+            assert_eq!(
+                regions(&format!("{before}{block}")) == ["it"],
+                is_region,
+                "{before}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_of_a_drawing_another_template_has_is_part_of_it() {
+        let child =
+            r#"{% block chart %}{% block bars %}<g id="bars"></g>{% endblock %}{% endblock %}"#;
+        let parent = "<svg>{% block chart %}{% endblock %}</svg>";
+        assert_eq!(regions_of(&[child, parent]), Vec::<String>::new());
     }
 }

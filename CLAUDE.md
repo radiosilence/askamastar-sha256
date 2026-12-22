@@ -29,6 +29,8 @@ Tests cover what the server sends, not what a browser does with it. After a chan
 - following a link while a slow action is under way, which should stay where it leads, with nothing said on that page about the action;
 - pressing a slow action twice, one that answers with an error, and one that leads to the page it is on, which should not be left busy;
 - two forms that post to one address, the second sent before the first is answered;
+- two forms that lead to different pages, the second sent before the first is answered, which should end where the second leads;
+- typing in a live search just before an action is answered, which should still search;
 - an action that leads to another site, and one that a login in front of it answers;
 - a link to something that is not a page, such as a file or a redirect to another site, with the page changing meanwhile;
 - adding a note with a second window open, and deleting one from its own page, which should lead to the board;

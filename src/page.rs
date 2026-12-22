@@ -83,7 +83,13 @@ pub struct DrawError(pub Arc<askama::Error>);
 /// The answer in place of a page that could not be drawn.
 type Instead = Box<Response>;
 
-async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<Drawn, Instead> {
+/// Loads the page, and has `draw` draw what it shows.
+async fn load<P: Page, T>(
+    page: &P,
+    cx: &P::Cx,
+    live: bool,
+    draw: impl FnOnce(&P::View) -> askama::Result<T> + Send,
+) -> Result<T, Instead> {
     let view = page
         .load(cx)
         .await
@@ -92,7 +98,7 @@ async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<Drawn, Instea
         address: page.to_string(),
         live,
     };
-    within(here, || view.draw()).map_err(|e| {
+    within(here, || draw(&view)).map_err(|e| {
         let failed = "This page could not be drawn.";
         let mut failed = (StatusCode::INTERNAL_SERVER_ERROR, failed).into_response();
         failed.extensions_mut().insert(DrawError(Arc::new(e)));
@@ -142,25 +148,25 @@ where
         .map_err(|e| Box::new(e.into_response()))?;
     // Before the page is loaded, so that a change while it loads is drawn after it, not missed.
     let changes = page.changes(&cx);
-    let drawn = draw(&page, &cx, changes.is_some()).await?;
     let Some(seen) = seen else {
+        let drawn = load(&page, &cx, changes.is_some(), Drawn::once).await?;
         return Ok(drawn.page().into_response());
     };
     let Some(changes) = changes else {
         // Which Datastar takes for the end of it, where it asks again after anything else.
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
+    let drawn = load(&page, &cx, true, Drawn::first).await?;
     let first = (drawn.version() != seen).then(|| event(&drawn.page(), &drawn));
     let changes = Box::pin(paced(changes, Pace::default()));
     let rest = unfold((page, cx, drawn, changes), |following| async {
         let (page, cx, drawn, mut changes) = following;
         loop {
             changes.next().await?;
-            match draw(&page, &cx, true).await {
-                Ok(now) if now.is(&drawn) => {}
-                Ok(now) => {
-                    let sent = event(&now.since(&drawn), &now);
-                    return Some((sent, (page, cx, now, changes)));
+            match load(&page, &cx, true, |view| drawn.next(view)).await {
+                Ok(None) => {}
+                Ok(Some((now, sent))) => {
+                    return Some((event(&sent, &now), (page, cx, now, changes)));
                 }
                 // Datastar opens the stream again in a second, and is told why then. Whoever deleted what the page shows
                 // is on their way to another by that time, and should not be sent back to see it gone.

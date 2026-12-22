@@ -20,7 +20,7 @@ pub use body::{body, head};
 pub use page::{Changes, DrawError, Page, watch};
 pub use route::{Address, Refused, Route};
 pub use router::{Handles, RouterExt};
-pub use view::{Drawn, View};
+pub use view::View;
 
 /// The address of a page.
 ///
@@ -113,6 +113,5 @@ pub use askamastar_macros::view;
 pub mod __private {
     pub use crate::action::action;
     pub use crate::route::{address, from_address, from_form, segment};
-    pub use crate::view::drawn;
     pub use {askama, axum, serde};
 }

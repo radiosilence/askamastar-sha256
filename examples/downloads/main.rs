@@ -7,7 +7,7 @@
 //! is the queue, which knows nothing of the web.
 
 mod download;
-mod jobs;
+pub(crate) mod jobs;
 mod list;
 
 use askamastar::{Address, Back, RouterExt, get, post};

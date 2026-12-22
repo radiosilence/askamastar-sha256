@@ -10,7 +10,6 @@ open page whose data has changed. The browser is sent HTML and Datastar, and no 
 
 ```toml
 [dependencies]
-askama = "0.16"
 askamastar = "0.1"
 axum = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -156,6 +155,31 @@ let app = Router::new()
 ```sh
 cargo run --example downloads
 ```
+
+## Editors
+
+[askama-analyzer](https://github.com/radiosilence/askama-analyzer) reads `#[view]`, so a template has completion, hover,
+definitions and renames for the view's fields and the methods of an address, and a mistake is marked where it is written
+instead of on the struct. `askama-analyzer check` reports the same in CI.
+
+## What it costs
+
+`cargo bench` draws the list of the `downloads` example, with nine on it and two of them moving, beside the same
+page wired to Datastar by hand. On one core of an M1 Pro:
+
+| | sent | gzipped | server |
+|---|--:|--:|--:|
+| Load, by hand | 3.6 kB | 1.0 kB | 5 µs |
+| Load | 8.6 kB | 2.6 kB | 16 µs |
+| Update, by hand, all of `<main>` | 4.9 kB | 0.9 kB | 12 µs |
+| Update, by hand, only the section that can change | 1.1 kB | 0.3 kB | 5 µs |
+| Update | 1.3 kB | 0.4 kB | 21 µs |
+
+An update is about the size of the smallest that could be written by hand, without anybody working out what a change
+touches. It costs more to find, because the whole page is drawn to be sure that nothing else on it moved: a core draws
+some 45,000 a second, and an open page asks for four at most. The markup a load has over the page by hand is the
+`<body>`'s attributes, the same on every page. An action takes two requests, its own and one for the page it leads to,
+where one by hand could leave the page's stream to show what it did.
 
 ## Without scripts
 

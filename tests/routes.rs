@@ -1,6 +1,6 @@
 //! Addresses and forms, written and read back through axum's router.
 
-use askamastar::{Back, DrawError, Drawn, Page, RouterExt, View, get, post};
+use askamastar::{Back, DrawError, Page, RouterExt, View, get, post};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -290,7 +290,7 @@ fn a_route_can_have_fields_and_types_of_any_name() {
 async fn why_a_page_could_not_be_drawn_is_for_the_application() {
     struct Broken;
     impl View for Broken {
-        fn draw(&self) -> askama::Result<Drawn> {
+        fn draw(&self) -> askama::Result<String> {
             Err(askama::Error::custom("the password is moss"))
         }
     }

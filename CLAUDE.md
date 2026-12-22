@@ -13,7 +13,7 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 - **The address is the page's state.** What a page draws depends on its address and what it loads. Nothing is kept in signals, cookies or the stream's own memory that a reload would lose.
 - **A page is drawn one way.** A load, a visit in place and a live update all go through `Page::load` and `View::draw`; tested in `tests/notes.rs`.
 - **An address round-trips.** What `Display` writes, the extractor reads back as the same value, whatever the text; tested in `tests/routes.rs`.
-- **Sending regions never loses a change.** `Drawn::since` applies the regions to the old page and sends the whole page unless the result is the new one; tested in `src/view.rs`.
+- **Sending regions never loses a change.** `Drawn::next` draws the whole page, and sends regions only if swapping them into the old page makes the new one; tested in `src/view.rs`.
 - **No address and no text reaches an expression.** The attributes in `src/body.rs` are constant, and read `data-at`, `action` and `href`; tested in `tests/notes.rs`.
 - **It works without scripts.** Every link has an `href` and every form an `action`; tested in `tests/notes.rs`.
 - **The page goes where an action's answer says as it goes anywhere else.** An action sent in place is told its redirect in an event, not redirected, since `fetch` would hide where it ended and could not leave the site; tested in `tests/routes.rs`.
@@ -43,6 +43,8 @@ They depend on the `evt.detail` of `datastar-fetch` events, on Datastar passing 
 ## Macros
 
 `macros/` generates code naming `::askamastar::__private`, so the two crates are released together and `askamastar` pins the exact version. `mise-tasks/release/bump` keeps the pin exact when a release moves it.
+
+askama-analyzer reads `#[view("…")]` by its name and has its generated code reach askama as `::askamastar::__private::askama`. A change to either is a change there too.
 
 ## Changelog
 
@@ -75,4 +77,5 @@ mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 | `src/router.rs` | `RouterExt`: pages and handlers on axum's router, the origin check, and how an action sent in place is told where to go |
 | `examples/notes.rs` | A whole application in one file; `tests/notes.rs` runs it |
 | `examples/downloads/` | A larger one, for what a live queue asks of a page; `tests/downloads.rs` runs it |
+| `benches/plain.rs` | The downloads example's list beside the same page wired by hand, for the README's figures |
 | `tests/client/` | A browser with a page open, for both |

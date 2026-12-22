@@ -1,0 +1,1 @@
+- **A benchmark against the same page wired by hand.** `cargo bench` measures what a load, a live update and an action send and cost beside plain Datastar. A live update takes a third of the time it did: a region is drawn by itself only when the change touches it, and is compared by where it is.

@@ -45,14 +45,18 @@ pub fn here() -> Option<Here> {
 }
 
 pub fn relation(to: &str) -> Relation {
-    let Some(Here { address, .. }) = here() else {
-        return Relation::Elsewhere;
-    };
+    HERE.with_borrow(|here| {
+        here.as_ref()
+            .map_or(Relation::Elsewhere, |here| from(&here.address, to))
+    })
+}
+
+fn from(address: &str, to: &str) -> Relation {
     if to == address {
         return Relation::Same;
     }
     let (above, asked) = to.split_once('?').unwrap_or((to, ""));
-    let (at, asks) = address.split_once('?').unwrap_or((&address, ""));
+    let (at, asks) = address.split_once('?').unwrap_or((address, ""));
     let under = |rest: &str| rest.is_empty() || (above != "/" && rest.starts_with('/'));
     let mut asked = asked.split('&').filter(|pair| !pair.is_empty());
     // Both were written by `Display`, so a pair that says the same thing is the same text.

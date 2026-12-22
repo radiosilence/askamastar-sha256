@@ -43,7 +43,11 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
 
     let name = &item.ident;
     let (generics, types, bounds) = item.generics.split_for_impl();
-    let draws = regions.iter().map(|region| format_ident!("as_{region}"));
+    let count = regions.len();
+    let draws = regions.iter().enumerate().map(|(i, region)| {
+        let block = format_ident!("as_{region}");
+        quote!(#i => self.#block().render(),)
+    });
     let blocks = (!regions.is_empty()).then(|| quote!(, blocks = [#(#regions),*]));
     Ok(quote! {
         #[derive(::askamastar::__private::askama::Template)]
@@ -51,12 +55,23 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
         #item
 
         impl #generics ::askamastar::View for #name #types #bounds {
-            fn draw(&self) -> ::askamastar::__private::askama::Result<::askamastar::Drawn> {
+            const REGIONS: ::core::primitive::usize = #count;
+
+            fn draw(&self) -> ::askamastar::__private::askama::Result<::std::string::String> {
                 use ::askamastar::__private::askama::Template as _;
-                ::core::result::Result::Ok(::askamastar::__private::drawn(
-                    self.render()?,
-                    ::std::vec![#(self.#draws().render()?),*],
-                ))
+                self.render()
+            }
+
+            fn region(
+                &self,
+                region: ::core::primitive::usize,
+            ) -> ::askamastar::__private::askama::Result<::std::string::String> {
+                #[allow(unused_imports)]
+                use ::askamastar::__private::askama::Template as _;
+                match region {
+                    #(#draws)*
+                    _ => ::core::unreachable!("the page has {} regions", #count),
+                }
             }
         }
     })

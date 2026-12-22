@@ -139,6 +139,9 @@ fn pairs(query: &[u8]) -> Pairs {
 ///
 /// If a field of the search is not a value, or a list of them, to serde: a query has nowhere to put it.
 pub fn address<A: Address>(at: &A) -> String {
+    if A::KEYS.is_empty() {
+        return at.path();
+    }
     let query = |at: &A| {
         let query = serde_html_form::to_string(at);
         pairs(

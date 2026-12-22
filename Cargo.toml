@@ -35,9 +35,13 @@ tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 [dev-dependencies]
 askama = "0.16.1"
 axum = "0.8.9"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "test-util", "time"] }
 futures-util = { version = "0.3.34", default-features = false }
 tower = { version = "0.5.3", features = ["util"] }
+
+[[bench]]
+name = "plain"
+harness = false
 
 [lints]
 workspace = true

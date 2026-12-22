@@ -14,7 +14,8 @@ use futures_util::stream::{self, BoxStream, unfold};
 use tokio::sync::watch::Receiver;
 
 use crate::here::{Here, within};
-use crate::view::{Drawn, version, whole};
+use crate::keep::Markup;
+use crate::view::Drawn;
 use crate::{Address, View};
 
 /// When to look at a page's data again.
@@ -87,7 +88,7 @@ pub struct DrawError(pub Arc<askama::Error>);
 /// The answer in place of a page that could not be drawn.
 type Instead = Box<Response>;
 
-async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<String, Instead> {
+async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<Markup, Instead> {
     let view = page
         .load(cx)
         .await
@@ -96,7 +97,7 @@ async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<String, Inste
         address: page.to_string(),
         live,
     };
-    within(here, || view.draw()).map_err(|e| {
+    within(here, || view.draw()).map(Markup::new).map_err(|e| {
         let failed = "This page could not be drawn.";
         let mut failed = (StatusCode::INTERNAL_SERVER_ERROR, failed).into_response();
         failed.extensions_mut().insert(DrawError(Arc::new(e)));
@@ -147,25 +148,26 @@ where
     // Before the page is loaded, so that a change while it loads is drawn after it, not missed.
     let changes = page.changes(&cx);
     let Some(seen) = seen else {
-        let html = draw(&page, &cx, changes.is_some()).await?;
-        return Ok(whole(&html).into_response());
+        let markup = draw(&page, &cx, changes.is_some()).await?;
+        return Ok(markup.whole().into_response());
     };
     let Some(changes) = changes else {
         // Which Datastar takes for the end of it, where it asks again after anything else.
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    let html = draw(&page, &cx, true).await?;
-    let first = (version(&html) != seen).then(|| whole(&html).patch().id(version(&html)));
+    let markup = draw(&page, &cx, true).await?;
+    let version = markup.version();
+    let first = (version != seen).then(|| markup.whole().patch().id(version));
     let changes = Box::pin(paced(changes, Pace::default()));
-    let following = (page, cx, Drawn::new(html), changes);
+    let following = (page, cx, Drawn::new(markup), changes);
     let rest = unfold(following, |following| async {
         let (page, cx, drawn, mut changes) = following;
         loop {
             changes.next().await?;
             // Datastar opens the stream again in a second, and is told why then. Whoever deleted what the page shows is
             // on their way to another by that time, and should not be sent back to see it gone.
-            let html = draw(&page, &cx, true).await.ok()?;
-            let Some((now, events)) = drawn.next(html) else {
+            let markup = draw(&page, &cx, true).await.ok()?;
+            let Some((now, events)) = drawn.next(markup) else {
                 continue;
             };
             return Some((stream::iter(events), (page, cx, now, changes)));

@@ -1,0 +1,1 @@
+- **Elements that are the browser's.** `askamastar::keep()` marks an element that is left alone while its page is open, such as one holding a dialog that has been opened or a message a script raised. It is not compared, so something different each time it is drawn, such as the time, no longer has the whole page sent at every change.

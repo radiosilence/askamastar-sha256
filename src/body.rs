@@ -44,6 +44,10 @@ const SEEN: &str = "data-seen=\"\"";
 ///   it should by the time a form submits, so it is told not to. It would also give up a form for another sent to the
 ///   same address, which may be another row's.
 ///
+/// - `hold` has Datastar leave alone what is [kept](crate::keep()), which it does to an element that says so both on the
+///   page and in what is sent. It would drop a patch to something inside as well, so the page says so only while one of
+///   the page's own answers is acted on.
+///
 /// And the listeners, in order:
 ///
 /// - Clicks and searches become visits. A letter typed into a live form gives up the visit under way at once, so an
@@ -54,7 +58,8 @@ const SEEN: &str = "data-seen=\"\"";
 /// - Before Datastar acts on an answer: what one to a form says is noted for `send`, a whole page being what a login in
 ///   front of the action answers with, which the page's own address leads to as well. Where an action posted by an
 ///   attribute of the application's own says to go, the page goes at once. A visit's page that is not one of
-///   these is dropped, for the browser to load.
+///   these is dropped, for the browser to load. What is kept is held if the answer is about the page it is on, or came
+///   of typing.
 /// - After it has: a whole page brings its address in `data-at`. If that is another, the history and the scroll go
 ///   there, and every form is as the server wrote it, not as the page before left the same element. One still waiting
 ///   for its answer gives its place to a copy, so that the answer is not taken for the copy's. Part of a page
@@ -69,6 +74,8 @@ const ATTRIBUTES: &str = concat!(
     r#" el.reset = form => HTMLFormElement.prototype.reset.call(form);"#,
     r#" el.renew = form => (el.reset(form), form.ariaBusy = null, form.removeAttribute('data-failed'),"#,
     r#" el.sent.has(form) && form.replaceWith(form.cloneNode(true)));"#,
+    r#" el.hold = on => el.querySelectorAll('[data-keep]').forEach(kept => kept.toggleAttribute('data-ignore-morph', on));"#,
+    r#" el.hold(false);"#,
     r#" el.query = (form, by) => form.getAttribute('action') + '?' + new URLSearchParams(new FormData(form, by));"#,
     r#" el.keep = () => el.here() == el.dataset.at && history.replaceState({...history.state, y: scrollY}, '');"#,
     r#" el.visit = (url, by) => (el.visiting?.abort(), el.following?.abort(), el.visiting = new AbortController(),"#,
@@ -108,11 +115,13 @@ const ATTRIBUTES: &str = concat!(
     r#" ? type == 'error' ? sent.failed = true : type == 'datastar-go' ? (sent.to = argsRaw.to, sent.afresh = argsRaw.afresh)"#,
     r#" : page && (sent.to = el.dataset.at, sent.afresh = true, evt.stopImmediatePropagation())"#,
     r#" : type == 'datastar-go' ? el.leave(new URL(argsRaw.to, location), argsRaw.afresh)"#,
-    r#" : page && !argsRaw.elements.includes(' data-at=') && evt.stopImmediatePropagation())"#,
+    r#" : page && !argsRaw.elements.includes(' data-at=') ? evt.stopImmediatePropagation()"#,
+    r#" : evt.detail.el == el && type == 'datastar-patch-elements' && (!page || el.by == 'typing' || argsRaw.elements"#,
+    r#".includes(' data-at=' + JSON.stringify(el.dataset.at.replaceAll('&amp;', '&amp;' + '#38;')))) && el.hold(true))"#,
     r#"(evt.detail, el.sent.get(evt.detail.el), evt.detail.type == 'datastar-patch-elements'"#,
     r#" && evt.detail.argsRaw.elements?.includes('</body>'))""#,
     r#" data-on:datastar-fetch="(({type, el: from, argsRaw}) => (from == el && (type.startsWith('datastar-')"#,
-    r#" ? (el.heard = Date.now(), el.lost = false) : type == 'retrying' && (el.lost = true)), type == 'datastar-patch-elements' && (!argsRaw.elements?.includes('</body>')"#,
+    r#" ? (el.heard = Date.now(), el.lost = false) : type == 'retrying' && (el.lost = true)), type == 'datastar-patch-elements' && (el.hold(false), !argsRaw.elements?.includes('</body>')"#,
     r#" ? el.dataset.seen = '' : (el.shown = true, el.dataset.at == el.at ||"#,
     r#" (el.by == 'typing' || (el.moves++, el.typing = null, el.querySelectorAll('form').forEach(el.renew)),"#,
     r#" el.dataset.at == el.here() || (el.by == 'back' || el.by == 'typing'"#,

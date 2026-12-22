@@ -306,6 +306,49 @@ fn text_end(html: &str, start: usize, name: &str) -> usize {
     bytes.len()
 }
 
+/// What is between the tags of the element whose own starts at `start`. `None` if it has no end.
+pub fn inside(html: &str, start: usize) -> Option<Range<usize>> {
+    let bytes = html.as_bytes();
+    let element = tag(html, start + 1)?;
+    if one_of(&VOID, element.name) {
+        return Some(element.end..element.end);
+    }
+    let after = |tag: &Tag<'_>| {
+        if one_of(&TEXT, tag.name) {
+            text_end(html, tag.end, tag.name)
+        } else {
+            tag.end
+        }
+    };
+    let mut at = after(&element);
+    // How many of its name are open.
+    let mut open = 1;
+    loop {
+        let start = at + memchr(b'<', &bytes[at..])?;
+        at = start + 1;
+        match bytes.get(at)? {
+            b'!' if bytes[at..].starts_with(b"!--") => {
+                at += memmem::find(&bytes[at..], b"-->")? + 3;
+            }
+            b'/' => {
+                let end = at + memchr(b'>', &bytes[at..])?;
+                let name = html[at + 1..end].trim_ascii();
+                open -= i32::from(name.eq_ignore_ascii_case(element.name));
+                if open == 0 {
+                    return Some(element.end..start);
+                }
+                at = end + 1;
+            }
+            b if b.is_ascii_alphabetic() => {
+                let tag = tag(html, at)?;
+                open += i32::from(tag.name.eq_ignore_ascii_case(element.name));
+                at = after(&tag);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn ids<'a>(html: &'a str, parts: &[Part]) -> HashSet<&'a str, FixedState> {
     parts.iter().map(|part| &html[part.id.clone()]).collect()
 }

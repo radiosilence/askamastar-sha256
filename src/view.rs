@@ -7,7 +7,7 @@ use std::ops::Range;
 use askama_datastar::{ElementPatchMode, Html, PatchElements};
 use foldhash::fast::FixedState;
 
-use crate::body::versioned;
+use crate::keep::Markup;
 use crate::parts::{Part, Parts, Same, is_blank};
 
 /// What a page draws. [`view`](macro@crate::view) implements it.
@@ -27,15 +27,15 @@ pub trait View {
 /// A page as it was drawn.
 #[derive(Clone, Debug)]
 pub struct Drawn {
-    html: String,
+    markup: Markup,
     parts: Parts,
 }
 
 impl Drawn {
-    pub fn new(html: String) -> Self {
+    pub fn new(markup: Markup) -> Self {
         Self {
-            parts: Parts::of(&html),
-            html,
+            parts: Parts::of(&markup.html),
+            markup,
         }
     }
 
@@ -46,18 +46,19 @@ impl Drawn {
     /// So whatever is sent, the page it makes is this one, but for the space that is left where something was removed.
     ///
     /// The last event brings the version, so that a page that has only some of them is not taken for one that has all.
-    pub fn next(&self, html: String) -> Option<(Self, Vec<PatchElements>)> {
-        let same = same(self.html.as_bytes(), html.as_bytes())?;
+    pub fn next(&self, markup: Markup) -> Option<(Self, Vec<PatchElements>)> {
+        let (was, is) = (&self.markup.html, &markup.html);
+        let same = same(was.as_bytes(), is.as_bytes())?;
         let now = Self {
-            parts: self.parts.next(&self.html, &html, same),
-            html,
+            parts: self.parts.next(was, is, same),
+            markup,
         };
         let mut events = match changes(&Inside::page(self), &Inside::page(&now), same) {
-            Some(changes) if size(&changes) < now.html.len() => now.events(self, &changes),
-            _ => vec![whole(&now.html).patch()],
+            Some(changes) if size(&changes) < now.markup.html.len() => now.events(self, &changes),
+            _ => vec![now.markup.whole().patch()],
         };
         if let Some(last) = events.pop() {
-            events.push(last.id(version(&now.html)));
+            events.push(last.id(now.markup.version()));
         }
         Some((now, events))
     }
@@ -68,18 +69,18 @@ impl Drawn {
         let mut swapped: Vec<(&str, String)> = Vec::new();
         for change in changes {
             match change {
-                Change::Removed(id) => removed.push(by_id(&before.html[id.clone()])),
+                Change::Removed(id) => removed.push(by_id(&before.markup.html[id.clone()])),
                 Change::Added(at, mode, id) => {
-                    let added_here = Html::trusted(&self.html[at.clone()]).patch();
-                    let id = by_id(&self.html[id.clone()]);
+                    let added_here = Html::trusted(self.markup.drawn(at.clone())).patch();
+                    let id = by_id(&self.markup.html[id.clone()]);
                     added.push(added_here.selector(id).mode(*mode));
                 }
                 Change::Changed(at) => {
-                    let html = &self.html[at.clone()];
-                    let inside = read_inside(html);
+                    let html = self.markup.drawn(at.clone());
+                    let inside = read_inside(&html);
                     match swapped.iter_mut().find(|(other, _)| *other == inside) {
-                        Some((_, together)) => together.push_str(html),
-                        None => swapped.push((inside, html.to_owned())),
+                        Some((_, together)) => together.push_str(&html),
+                        None => swapped.push((inside, html)),
                     }
                 }
             }
@@ -134,11 +135,6 @@ fn same(was: &[u8], is: &[u8]) -> Option<Same> {
     })
 }
 
-/// `html`, a page, with its version written in.
-pub fn whole(html: &str) -> Html {
-    versioned(html, &version(html))
-}
-
 /// Names a page, the same for the same page whichever process drew it.
 pub fn version(html: &str) -> String {
     format!("{:016x}", FixedState::default().hash_one(html))
@@ -183,7 +179,12 @@ struct Inside<'a> {
 
 impl<'a> Inside<'a> {
     fn page(page: &'a Drawn) -> Self {
-        Self::new(page, 0..page.html.len(), None, 0..page.parts.all.len())
+        Self::new(
+            page,
+            0..page.markup.html.len(),
+            None,
+            0..page.parts.all.len(),
+        )
     }
 
     fn part(page: &'a Drawn, part: &'a Part) -> Self {
@@ -218,7 +219,7 @@ impl<'a> Inside<'a> {
 
     fn id_of(&self, part: usize) -> Option<&'a str> {
         let part = self.parts.get(part)?;
-        Some(&self.page.html[part.id.clone()])
+        Some(&self.page.markup.html[part.id.clone()])
     }
 
     fn ids(&self) -> HashSet<&'a str, FixedState> {
@@ -231,9 +232,10 @@ impl<'a> Inside<'a> {
     /// in a `<tbody>` nobody wrote.
     fn around(&self, part: usize) -> Option<Range<usize>> {
         let id = self.id?;
-        let tag = &self.page.html[self.page.html[..id.start].rfind('<')?..];
+        let html = &self.page.markup.html;
+        let tag = &html[html[..id.start].rfind('<')?..];
         let is_table = tag.get(..6)?.eq_ignore_ascii_case("<table");
-        let row = read_inside(&self.page.html[self.parts[part].at.clone()]) == "tbody";
+        let row = read_inside(&html[self.parts[part].at.clone()]) == "tbody";
         (!(is_table && row)).then(|| id.clone())
     }
 
@@ -250,7 +252,7 @@ impl<'a> Inside<'a> {
 
     /// What is written before a part, since the one before it.
     fn between(&self, part: usize) -> &'a str {
-        &self.page.html[self.after(part)..self.before(part)]
+        &self.page.markup.html[self.after(part)..self.before(part)]
     }
 }
 
@@ -296,7 +298,7 @@ fn changes(was: &Inside<'_>, is: &Inside<'_>, same: Same) -> Option<Vec<Change>>
             let many = changes.len() > 128 && changes.len() * 32 > is.all;
             return (!many).then_some(changes);
         };
-        let (old_html, new_html) = (&was.page.html, &is.page.html);
+        let (old_html, new_html) = (&was.page.markup.html, &is.page.markup.html);
         let untouched = old.at.end <= same.before || old.at.start >= same.was_after;
         if !untouched && old_html[old.at.clone()] != new_html[new.at.clone()] {
             let same_tag =
@@ -387,7 +389,9 @@ fn added(is: &Inside<'_>, parts: Range<usize>, changes: &mut Vec<Change>) -> Opt
             start = last.end;
         } else if is_blank(is.between(to)) {
             let at = first.start..is.before(to);
-            written.text.push_str(&is.page.html[start..first.start]);
+            written
+                .text
+                .push_str(&is.page.markup.html[start..first.start]);
             start = at.end;
             changes.push(match is.parts.get(to) {
                 Some(after) => Change::Added(at, ElementPatchMode::Before, after.id.clone()),
@@ -401,7 +405,7 @@ fn added(is: &Inside<'_>, parts: Range<usize>, changes: &mut Vec<Change>) -> Opt
     }
     written
         .text
-        .push_str(&is.page.html[start..is.before(parts.end)]);
+        .push_str(&is.page.markup.html[start..is.before(parts.end)]);
     Some(written)
 }
 
@@ -410,6 +414,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::{Drawn, read_inside, version};
+    use crate::keep::{Markup, keep};
     use crate::parts::Parts;
 
     /// A browser: `html` after each event, by what Datastar does with it.
@@ -468,8 +473,10 @@ mod tests {
 
     /// The events that take a page from `was` to `is`, checked to do that.
     fn sent(was: &str, is: &str) -> Vec<String> {
-        let (now, events) = Drawn::new(was.to_owned()).next(is.to_owned()).unwrap();
-        assert_eq!(now.html, is);
+        let (now, events) = Drawn::new(Markup::new(was.to_owned()))
+            .next(Markup::new(is.to_owned()))
+            .unwrap();
+        assert_eq!(now.markup.drawn(0..now.markup.html.len()), is);
         assert_eq!(now.parts, Parts::of(is), "read as if afresh, from {was}");
         let events: Vec<String> = events
             .iter()
@@ -531,6 +538,29 @@ mod tests {
             said("1", &[(1, "a"), (3, "c")]),
             ["selector [id=\"r2\"]|mode remove"]
         );
+    }
+
+    #[test]
+    fn what_is_kept_is_not_a_change_and_comes_with_what_is_new() {
+        let long = "a row that is longer than what is said of where to put another".repeat(3);
+        let row =
+            |id: u32, kept: &str| format!("<li id=\"r{id}\"><b{}>{kept}</b>{long}</li>", keep());
+        let foot = "foot ".repeat(60);
+        let page = |rows: &[String]| {
+            let rows = rows.concat();
+            Markup::new(format!(
+                "<body><ul id=\"list\">{rows}</ul><p>{foot}</p></body>"
+            ))
+        };
+        let was = Drawn::new(page(&[row(1, "12:00")]));
+        assert!(was.next(page(&[row(1, "12:01")])).is_none());
+        let (_, events) = was.next(page(&[row(1, "12:01"), row(2, "new")])).unwrap();
+        let [event] = &events[..] else {
+            panic!("{events:?}")
+        };
+        let said = event.as_datastar_event().to_string();
+        assert!(said.contains(&row(2, "new")), "{said}");
+        assert!(!said.contains("12:0"), "{said}");
     }
 
     #[test]
@@ -635,6 +665,7 @@ mod tests {
     #[test]
     fn a_page_that_is_the_same_is_sent_nothing() {
         let was = page("1", &[(1, "a")]);
+        let was = Markup::new(was);
         assert!(Drawn::new(was.clone()).next(was).is_none());
     }
 

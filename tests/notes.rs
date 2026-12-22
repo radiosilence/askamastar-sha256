@@ -151,4 +151,6 @@ async fn no_text_reaches_an_expression() {
         assert!(!(is_script && value.contains("alert")), "{attribute}");
     }
     assert!(!page.contains("<b>"), "{page}");
+    // An application's own tests may look for this, as `askama_datastar::escaping` does.
+    assert!(!page.contains("&amp;#"), "nothing looks escaped twice");
 }

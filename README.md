@@ -100,6 +100,16 @@ parts of a page depend on what, so there is nothing to keep in step with the tem
 A page that was asleep or offline says which version it has when it reconnects, and is sent the current one if that has
 moved on.
 
+Whatever is sent, the page is made what the server drew. What only the browser knows, such as an open `<dialog>`, what
+was read into it, or a message a script raised, goes in an element that is kept:
+
+```html
+<div id="sheets"{{ askamastar::keep() }}><dialog id="add">…</dialog></div>
+```
+
+It is left alone for as long as its page is open, and is not compared, so the time goes in one too. A patch to something
+inside it still applies.
+
 ## Actions
 
 ```rust,ignore

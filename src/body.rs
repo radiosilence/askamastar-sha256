@@ -29,6 +29,8 @@ const SEEN: &str = "data-seen=\"\"";
 ///   again when it ends, with the version the last event brought.
 /// - An answer that is a whole page brings its address in `data-at`, and the history and the stream go where it does.
 ///   The form it answers is cleared, as loading a page would clear it.
+/// - An answer that is part of a page leaves it at no version `data-seen` can name. Datastar knows the version for the
+///   stream it has open; one opened afresh asks for the whole page.
 /// - A letter typed into a live form gives up the visit under way at once, so an answer never puts back what the field
 ///   held before it.
 /// - A stream that has said nothing for 40 seconds, against a heartbeat every 15, is taken for lost.
@@ -49,11 +51,11 @@ const ATTRIBUTES: &str = concat!(
     r#" && el.visit(f.getAttribute('action') + '?' + new URLSearchParams(new FormData(f)), true))(evt.target.form)""#,
     r#" data-on:popstate__window="(at => at != el.dataset.at && el.visit(at, true))(location.pathname + location.search)""#,
     r#" data-on:datastar-fetch="evt.detail.type.startsWith('datastar-') && (el.heard = Date.now());"#,
-    r#" evt.detail.type == 'datastar-patch-elements' && evt.detail.argsRaw.elements.includes('</body>')"#,
-    r#" && (evt.detail.el.reset?.(), el.dataset.at && el.dataset.at != el.at"#,
+    r#" evt.detail.type == 'datastar-patch-elements' && (!evt.detail.argsRaw.elements?.includes('</body>')"#,
+    r#" ? el.dataset.seen = '' : (evt.detail.el.reset?.(), el.dataset.at && el.dataset.at != el.at"#,
     r#" && (el.dataset.at != location.pathname + location.search"#,
     r#" && (history[el.replace ? 'replaceState' : 'pushState'](null, '', el.dataset.at), el.replace || scrollTo(0, 0)),"#,
-    r#" el.replace = false, el.follow()))""#,
+    r#" el.replace = false, el.follow())))""#,
     r#" data-on-interval__duration.10s="'live' in el.dataset && !document.hidden && Date.now() - el.heard > 40000"#,
     r#" && el.follow()""#,
 );

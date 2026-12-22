@@ -76,7 +76,7 @@ impl Card {
 
 impl Column {
     /// The places are among the repairs that are shown: with a search, up is above the next one that it found.
-    fn new(stage: Stage, repairs: Vec<Repair>) -> Self {
+    fn new(stage: Stage, repairs: &[Repair]) -> Self {
         let before = |repair: Option<&Repair>| Place {
             stage,
             before: repair.map(|repair| repair.id),
@@ -124,7 +124,7 @@ impl Page for Board {
         let mut found = shop.matching(self.q.trim()).await;
         let columns = Stage::ALL.map(|stage| {
             let here = found.extract_if(.., |repair| repair.stage == stage);
-            Column::new(stage, here.collect())
+            Column::new(stage, &here.collect::<Vec<_>>())
         });
         Ok(BoardView {
             at: self.clone(),

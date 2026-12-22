@@ -6,25 +6,29 @@
 
     `mark` shows that one. A live update may take the mark off, and the next `dragover` puts it back.
 
-    `drop` sends the form of the card's buttons, as if it had one for this place. Until the server has drawn the card
-    there, a copy stands in for it and the card is hidden where it was. It is not moved, since patches are for the page
-    as the server drew it: one that puts something after this card has to find it there.
+    `drop` sends the form of the card's buttons, as if it had one for this place. Until the server has drawn the move, a
+    copy of the card is shown there and the card is hidden where it was. The card is not moved, and `lift` takes the
+    copies away before each patch: a patch is for the page as the server drew it, and one that puts something after this
+    card has to find it there.
 
-    `settle` takes away each copy whose card has been drawn again, is gone, or was refused. Every move changes the
-    card's `data-moves`, so one that ends where it began is drawn again too. A patch is applied and this run before the
-    browser paints.
+    `settle` puts back each copy still waited for, as the patch is applied and before the browser paints. One is waited
+    for until its card is drawn with another `data-moves`, which every move changes, is gone, or was refused.
 
-    The last two keep the focus on a button whose card is taken out and put back in, as one that changes column is.
+    The last two attributes also keep the focus on a button whose card is taken out and put back in, as one that changes
+    column is.
 -#}
-data-init="el.spot = evt => (at => at && evt.clientY - at.getBoundingClientRect().top > at.offsetHeight / 2 && at.nextElementSibling || at)(evt.target.closest('[data-place]') ?? evt.target.closest('section')?.querySelector('[data-place]'));
+data-init="el.waiting = [];
+  el.spot = evt => (at => at && evt.clientY - at.getBoundingClientRect().top > at.offsetHeight / 2 && at.nextElementSibling || at)(evt.target.closest('[data-place]') ?? evt.target.closest('section')?.querySelector('[data-place]'));
   el.mark = at => el.over == at && at?.hasAttribute('data-over') || (el.over?.removeAttribute('data-over'), el.over = at, at?.setAttribute('data-over', ''));
   el.card = id => (card => el.contains(card) ? card : null)(document.getElementById(id));
-  el.drop = (card, at) => card && at?.dataset.place && at != card && at != card.nextElementSibling && (form => form.ariaBusy == 'true' || ((copy, button) => (copy.removeAttribute('id'), copy.removeAttribute('data-place'), copy.setAttribute('data-copy', ''), copy.inert = true, copy.card = card, at.before(copy), card.setAttribute('data-moving', ''), button.value = at.dataset.place, form.append(button), form.requestSubmit(button), button.remove()))(card.cloneNode(true), form.querySelector('button').cloneNode()))(card.querySelector('form'));
-  el.settle = () => el.querySelectorAll('[data-copy]').forEach(copy => (card => card.isConnected && card.hasAttribute('data-moving') && !card.querySelector('[data-failed]') || (copy.remove(), card.removeAttribute('data-moving')))(copy.card))"
+  el.place = name => [...el.querySelectorAll('[data-place]')].find(at => at.dataset.place == name);
+  el.drop = (card, place) => card && place && place != card.dataset.place && place != card.nextElementSibling?.dataset.place && ((form, button) => form.ariaBusy == 'true' || (button.value = place, form.append(button), form.requestSubmit(button), button.remove(), el.waiting.push((copy => (copy.removeAttribute('id'), copy.removeAttribute('data-place'), copy.setAttribute('data-copy', ''), copy.inert = true, {id: card.id, moves: card.dataset.moves, place, copy}))(card.cloneNode(true))), el.settle()))(card.querySelector('form'), card.querySelector('button').cloneNode());
+  el.lift = () => el.waiting.forEach(({id, copy}) => (copy.remove(), el.card(id)?.removeAttribute('data-moving')));
+  el.settle = () => (el.lift(), el.waiting = el.waiting.filter(({id, moves, place, copy}) => (card => card?.dataset.moves == moves && !card.querySelector('[data-failed]') && (card.setAttribute('data-moving', ''), (el.place(place) ?? el.place(place.split('-')[0])).before(copy), true))(el.card(id))))"
 data-on:dragstart="evt.target.matches?.('li[draggable]') && (card => (el.settle(), evt.dataTransfer.effectAllowed = 'move', evt.dataTransfer.setData('application/x-repair', card.id), requestAnimationFrame(() => card.setAttribute('data-dragging', ''))))(evt.target)"
 data-on:dragover="evt.dataTransfer.types.includes('application/x-repair') && (at => (el.mark(at), at && evt.preventDefault()))(el.spot(evt))"
 data-on:dragleave="el.contains(evt.relatedTarget) || el.mark()"
 data-on:dragend="el.mark(), evt.target.removeAttribute('data-dragging')"
-data-on:drop="evt.dataTransfer.types.includes('application/x-repair') && (evt.preventDefault(), el.mark(), (card => (card?.removeAttribute('data-dragging'), el.drop(card, el.spot(evt))))(el.card(evt.dataTransfer.getData('application/x-repair'))))"
-data-on:datastar-fetch__capture="el.held = el.contains(document.activeElement) ? document.activeElement : el.held?.isConnected ? null : el.held"
+data-on:drop="evt.dataTransfer.types.includes('application/x-repair') && (evt.preventDefault(), el.mark(), (card => (card?.removeAttribute('data-dragging'), el.drop(card, el.spot(evt)?.dataset.place)))(el.card(evt.dataTransfer.getData('application/x-repair'))))"
+data-on:datastar-fetch__capture="evt.detail.type == 'datastar-patch-elements' && (el.lift(), el.held = el.contains(document.activeElement) ? document.activeElement : el.held?.isConnected ? null : el.held)"
 data-on:datastar-fetch="evt.detail.type == 'datastar-patch-elements' && (el.settle(), el.held && !el.held.isConnected && (was => el.card(was.id)?.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(el.held)]?.focus())(el.held.closest('li')))"

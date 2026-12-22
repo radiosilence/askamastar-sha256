@@ -1,0 +1,1 @@
+- **A drag and drop board.** The `board` example has cards in columns, moved by dragging, by buttons and without scripts through one typed action, with the order shown in every open window.

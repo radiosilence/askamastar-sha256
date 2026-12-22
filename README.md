@@ -161,6 +161,9 @@ let app = Router::new()
 - [`downloads`](https://github.com/radiosilence/askamastar/tree/main/examples/downloads) is a queue that moves by itself:
   progress on every page, questions answered from a list, a form that explains what is wrong with it, and a prompt before
   something is removed.
+- [`board`](https://github.com/radiosilence/askamastar/tree/main/examples/board) is cards in columns, put in order by
+  dragging or by buttons. Both send one action, a dropped card stays where it was put while the server is asked, and the
+  whole of what a drag needs of the browser is in the attributes of one element.
 
 ```sh
 cargo run --example downloads

@@ -81,6 +81,7 @@ mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 | `src/router.rs` | `RouterExt`: pages and handlers on axum's router, the origin check, and how an action sent in place is told where to go |
 | `examples/notes.rs` | A whole application in one file; `tests/notes.rs` runs it |
 | `examples/downloads/` | A larger one, for what a live queue asks of a page; `tests/downloads.rs` runs it |
+| `examples/board/` | Drag and drop, for what an interface that runs ahead of the server asks of a page; `tests/board.rs` runs it, and `templates/board/drag.html` is checked in a browser |
 | `benches/plain.rs` | The downloads example's list beside the same page wired by hand, for the README's figures |
 | `benches/rows.rs` | One change among ten thousand rows, the same way |
 | `tests/client/` | A browser with a page open, for both |

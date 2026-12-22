@@ -11,19 +11,15 @@
   {% endmatch %}
 </form>
 
-{% block attention %}
 <section id="attention"{% if attention.is_empty() %} hidden{% endif %}>
   <h2>Needs you</h2>
   <ul>{% for job in attention %}{% include "downloads/row.html" %}{% endfor %}</ul>
 </section>
-{% endblock %}
 
-{% block under_way %}
 <section id="under-way"{% if under_way.is_empty() %} hidden{% endif %}>
   <h2>Under way</h2>
   <ul>{% for job in under_way %}{% include "downloads/row.html" %}{% endfor %}</ul>
 </section>
-{% endblock %}
 
 {% if any_settled %}
 <section>
@@ -32,7 +28,6 @@
     <input type="search" name="{{ Downloads::Q }}" value="{{ at.q }}" placeholder="Filter by name" aria-label="Filter by name" autocomplete="off">
     <noscript><button>Filter</button></noscript>
   </form>
-  {% block settled %}
   <div id="settled">
     <ul>{% for job in settled %}{% include "downloads/row.html" %}{% else %}<li>Nothing by that name.</li>{% endfor %}</ul>
     <nav aria-label="Pages">
@@ -40,7 +35,6 @@
       {% if more %}<a{{ at.page(at.page + 1).link() }} rel="next">Older</a>{% endif %}
     </nav>
   </div>
-  {% endblock %}
 </section>
 {% endif %}
 {% endblock %}

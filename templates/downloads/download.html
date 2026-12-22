@@ -4,15 +4,12 @@
 <h1>{{ job.name }}</h1>
 <p><a href="{{ job.link }}" rel="noreferrer">{{ job.link }}</a></p>
 
-{% block state %}
 <div id="state">
   <p>{{ job.status() }}</p>
   {% include "downloads/do.html" %}
   {% if job.state == jobs::State::Running %}<progress value="{{ job.got() }}" max="{{ job.size() }}" aria-label="{{ job.name }}"></progress>{% endif %}
 </div>
-{% endblock %}
 
-{% block files %}
 <section id="files"{% if job.files.is_empty() %} hidden{% endif %}>
   <h2>Files</h2>
   <ul>
@@ -24,15 +21,12 @@
     {% endfor %}
   </ul>
 </section>
-{% endblock %}
 
 {#- Opened by the reader, which the server does not know, so a redraw is told to leave it. -#}
-{% block history %}
 <details id="history" data-preserve-attr="open">
   <summary>History</summary>
   <ol>{% for event in job.history %}<li>{{ event }}</li>{% endfor %}</ol>
 </details>
-{% endblock %}
 
 <button class="quiet" popovertarget="remove">Remove</button>
 <form{{ Remove::at(job.id).form() }} id="remove" popover>

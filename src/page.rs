@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 
-use askama_datastar::{Html, Pace, PatchElements, address, events, go, is_datastar, paced};
+use askama_datastar::{Pace, address, events, go, is_datastar, paced};
 use axum::extract::{FromRequestParts, OriginalUri, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -14,7 +14,7 @@ use futures_util::stream::{self, BoxStream, unfold};
 use tokio::sync::watch::Receiver;
 
 use crate::here::{Here, within};
-use crate::view::Drawn;
+use crate::view::{Drawn, version, whole};
 use crate::{Address, View};
 
 /// When to look at a page's data again.
@@ -83,13 +83,7 @@ pub struct DrawError(pub Arc<askama::Error>);
 /// The answer in place of a page that could not be drawn.
 type Instead = Box<Response>;
 
-/// Loads the page, and has `draw` draw what it shows.
-async fn load<P: Page, T>(
-    page: &P,
-    cx: &P::Cx,
-    live: bool,
-    draw: impl FnOnce(&P::View) -> askama::Result<T> + Send,
-) -> Result<T, Instead> {
+async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<String, Instead> {
     let view = page
         .load(cx)
         .await
@@ -98,7 +92,7 @@ async fn load<P: Page, T>(
         address: page.to_string(),
         live,
     };
-    within(here, || draw(&view)).map_err(|e| {
+    within(here, || view.draw()).map_err(|e| {
         let failed = "This page could not be drawn.";
         let mut failed = (StatusCode::INTERNAL_SERVER_ERROR, failed).into_response();
         failed.extensions_mut().insert(DrawError(Arc::new(e)));
@@ -149,35 +143,31 @@ where
     // Before the page is loaded, so that a change while it loads is drawn after it, not missed.
     let changes = page.changes(&cx);
     let Some(seen) = seen else {
-        let drawn = load(&page, &cx, changes.is_some(), Drawn::once).await?;
-        return Ok(drawn.page().into_response());
+        let html = draw(&page, &cx, changes.is_some()).await?;
+        return Ok(whole(&html).into_response());
     };
     let Some(changes) = changes else {
         // Which Datastar takes for the end of it, where it asks again after anything else.
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    let drawn = load(&page, &cx, true, Drawn::first).await?;
-    let first = (drawn.version() != seen).then(|| event(&drawn.page(), &drawn));
+    let html = draw(&page, &cx, true).await?;
+    let first = (version(&html) != seen).then(|| whole(&html).patch().id(version(&html)));
     let changes = Box::pin(paced(changes, Pace::default()));
-    let rest = unfold((page, cx, drawn, changes), |following| async {
+    let following = (page, cx, Drawn::new(html), changes);
+    let rest = unfold(following, |following| async {
         let (page, cx, drawn, mut changes) = following;
         loop {
             changes.next().await?;
-            match load(&page, &cx, true, |view| drawn.next(view)).await {
-                Ok(None) => {}
-                Ok(Some((now, sent))) => {
-                    return Some((event(&sent, &now), (page, cx, now, changes)));
-                }
-                // Datastar opens the stream again in a second, and is told why then. Whoever deleted what the page shows
-                // is on their way to another by that time, and should not be sent back to see it gone.
-                Err(_) => return None,
-            }
+            // Datastar opens the stream again in a second, and is told why then. Whoever deleted what the page shows is
+            // on their way to another by that time, and should not be sent back to see it gone.
+            let html = draw(&page, &cx, true).await.ok()?;
+            let Some((now, events)) = drawn.next(html) else {
+                continue;
+            };
+            return Some((stream::iter(events), (page, cx, now, changes)));
         }
     });
-    Ok(askama_datastar::stream(stream::iter(first).chain(rest)))
-}
-
-/// One event whatever `html` holds, so that the version it brings is of a page that has all of it.
-fn event(html: &Html, drawn: &Drawn) -> PatchElements {
-    html.patch().id(drawn.version())
+    Ok(askama_datastar::stream(
+        stream::iter(first).chain(rest.flatten()),
+    ))
 }

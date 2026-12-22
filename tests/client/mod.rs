@@ -36,11 +36,18 @@ impl Following {
         Self(response.into_body().into_data_stream())
     }
 
-    /// What it says next, or nothing if it is quiet for a second.
+    /// What it says next, or nothing if it is quiet for a second: every event of a change, the last of which has the
+    /// version.
     pub async fn next(&mut self) -> Option<String> {
-        let next = tokio::time::timeout(Duration::from_secs(1), self.0.next()).await;
-        let bytes = next.ok()??.unwrap();
-        Some(String::from_utf8(bytes.to_vec()).unwrap())
+        let mut said = String::new();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(1), self.0.next()).await;
+            let bytes = next.ok()??.unwrap();
+            said.push_str(std::str::from_utf8(&bytes).unwrap());
+            if said.contains("\nid: ") || said.contains("data-go=") || said.starts_with(':') {
+                return Some(said);
+            }
+        }
     }
 }
 

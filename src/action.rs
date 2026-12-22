@@ -4,7 +4,7 @@ use std::fmt;
 
 use askama_datastar::Html;
 
-use crate::here::here;
+use crate::here::is_drawing;
 
 /// Where an action is, as the `at` of a [`post`](macro@crate::post) gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl Action {
     pub fn form(&self) -> Html {
         let path = &self.path;
         // The `<body>` sends it, and has nothing to send it with where a page is not being drawn.
-        let in_place = if here().is_some() {
+        let in_place = if is_drawing() {
             concat!(
                 r#" data-on:submit="document.body.send(el, how => @post(el.getAttribute('action'), how))""#,
                 r#" data-preserve-attr="aria-busy data-failed""#,

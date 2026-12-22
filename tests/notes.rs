@@ -52,7 +52,7 @@ async fn an_open_page_is_sent_only_what_changed() {
 
     notes.add("fern").await;
     let sent = following.next().await.unwrap();
-    assert!(sent.contains("id=\"list\"") && sent.contains(">fern</a>"));
+    assert!(sent.contains(">fern</a>") && !sent.contains("moss"));
     assert!(sent.contains("id=\"nav\"") && sent.contains("<span>2</span>"));
     assert!(!sent.contains("<form"), "the rest is as it was: {sent}");
 

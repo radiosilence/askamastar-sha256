@@ -33,6 +33,8 @@ const SEEN: &str = "data-seen=\"\"";
 /// - `follow` keeps the page's stream open, saying in `Last-Event-ID` which version the page has. Datastar opens it
 ///   again when it ends, with the version the last event brought. It returns nothing, since what waits for a visit
 ///   would otherwise wait for the stream.
+/// - `told` is whether the page's own stream shows what an action did, so that an answer leading to the page the person is
+///   on needs no visit. Not when the stream is between tries, or has been quiet for longer than its heartbeat.
 /// - `send` posts a form for [`Action::form`](crate::Action::form), once however the connection fares, and then goes
 ///   where the `answer` says, unless the person has gone elsewhere since: followed a link, gone back, typed a search,
 ///   or been taken to another page by another form. A visit that only shows what another form did is not that. Datastar checks the form again, whatever
@@ -73,10 +75,12 @@ const ATTRIBUTES: &str = concat!(
     r#" visiting == el.visiting && (el.ariaBusy = null,"#,
     r#" el.shown || visiting.signal.aborted || by == 'typing' || location.assign(url), el.follow())))(el.visiting));"#,
     r#" el.follow = () => (el.following?.abort(), el.following = new AbortController(), el.at = el.dataset.at,"#,
-    r#" el.heard = Date.now(), 'live' in el.dataset && void @get(el.at, {headers: {'last-event-id': el.dataset.seen},"#,
+    r#" el.heard = Date.now(), el.lost = false, 'live' in el.dataset && void @get(el.at, {headers: {'last-event-id': el.dataset.seen},"#,
     r#" retry: 'always', retryMaxCount: Infinity, requestCancellation: el.following}));"#,
-    r#" el.leave = to => to.origin == location.origin ? el.visit(to.href, 'answer')"#,
+    r#" el.leave = to => to.origin == location.origin ? el.told(to) || el.visit(to.href, 'answer')"#,
     r#" : to.protocol == 'javascript:' || location.assign(to.href);"#,
+    r#" el.told = to => to.href == new URL(el.dataset.at, location) && el.here() == el.dataset.at"#,
+    r#" && 'live' in el.dataset && !el.ariaBusy && !el.lost && Date.now() - el.heard < 20000;"#,
     r#" el.send = (form, post) => form.ariaBusy == 'true' || ((sent, checks) => (el.visiting?.abort(),"#,
     r#" el.sent.set(form, sent), form.ariaBusy = true, form.removeAttribute('data-failed'),"#,
     r#" form.noValidate = true, post({contentType: 'form', retry: 'never', requestCancellation: 'disabled'})"#,
@@ -105,8 +109,8 @@ const ATTRIBUTES: &str = concat!(
     r#" : page && !argsRaw.elements.includes(' data-at=') && evt.stopImmediatePropagation())"#,
     r#"(evt.detail, el.sent.get(evt.detail.el), evt.detail.type == 'datastar-patch-elements'"#,
     r#" && evt.detail.argsRaw.elements?.includes('</body>'))""#,
-    r#" data-on:datastar-fetch="(({type, el: from, argsRaw}) => (type.startsWith('datastar-') && from == el"#,
-    r#" && (el.heard = Date.now()), type == 'datastar-patch-elements' && (!argsRaw.elements?.includes('</body>')"#,
+    r#" data-on:datastar-fetch="(({type, el: from, argsRaw}) => (from == el && (type.startsWith('datastar-')"#,
+    r#" ? (el.heard = Date.now(), el.lost = false) : type == 'retrying' && (el.lost = true)), type == 'datastar-patch-elements' && (!argsRaw.elements?.includes('</body>')"#,
     r#" ? el.dataset.seen = '' : (el.shown = true, el.dataset.at == el.at ||"#,
     r#" (el.by == 'typing' || (el.moves++, el.typing = null, el.querySelectorAll('form').forEach(el.renew)),"#,
     r#" el.dataset.at == el.here() || (el.by == 'back' || el.by == 'typing'"#,

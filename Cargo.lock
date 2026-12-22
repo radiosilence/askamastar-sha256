@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "askamastar"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "askama",
  "askama_datastar",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "askamastar-macros"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "askama_parser",
  "proc-macro2",

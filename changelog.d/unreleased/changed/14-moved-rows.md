@@ -1,0 +1,1 @@
+- **A row that changes places is sent alone.** A list in which at most one row in sixteen moved is no longer sent whole: each that moved is taken out and put back where it goes. It loses the focus if it had it, as one that moves to another list does.

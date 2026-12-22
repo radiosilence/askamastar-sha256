@@ -231,7 +231,8 @@ needs a button to be sent by, which can go in a `<noscript>`.
 - A search has no field called `link`, `form`, `live_form` or `redirect`, which are methods of every address.
 - What is inside an `<svg>`, a `<math>`, a `<pre>` or a `<template>` is not sent alone, and neither is an element whose
   end tag is left out or whose `id` is anything but ASCII letters, digits and `-_.:`. What is around it is.
-- A list whose items change places is sent whole.
+- A list is sent whole when more than one in sixteen of its items change places. Otherwise each of those is taken out and
+  put back, which loses the focus if it was in one, as moving to another list does.
 - `Cx` is read when a page opens, and again when an action's answer sets a cookie. What else can change while the page is
   open, such as a session kept on the server, is read in `load`.
 - A server keeps the last drawing of each open page that has `changes`, so ten thousand rows are about 3 MB a viewer.

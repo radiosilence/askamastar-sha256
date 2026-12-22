@@ -1,6 +1,6 @@
 //! A page as it was drawn, and what turns one drawing into the next.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher as _;
 use std::ops::Range;
 
@@ -270,7 +270,11 @@ fn changes(was: &Inside<'_>, is: &Inside<'_>, same: Same) -> Option<Vec<Change>>
             } else if is.id_of(j).is_some_and(|id| !were.contains(id)) {
                 j += 1;
             } else {
-                return None; // They are in another order.
+                // They are in another order.
+                for id in moved((was, i), (is, j))? {
+                    were.remove(id);
+                    are.remove(id);
+                }
             }
         }
         if (i, j) == (i_from, j_from) {
@@ -312,6 +316,45 @@ fn changes(was: &Inside<'_>, is: &Inside<'_>, same: Same) -> Option<Vec<Change>>
         i += 1;
         j += 1;
     }
+}
+
+/// The parts to take out of `was` and put back where they are in `is`, of those from here on that are on both: the fewest
+/// that leave the others in order. `None` if that is more than one in sixteen, when the list is no slower for a browser
+/// than they are. In the list they keep the focus as well, which one that is taken out loses.
+fn moved<'a>(was: (&Inside<'a>, usize), is: (&Inside<'a>, usize)) -> Option<Vec<&'a str>> {
+    let after = |(inside, from): (&Inside<'a>, usize)| {
+        (from..inside.parts.len())
+            .filter_map(|part| inside.id_of(part))
+            .collect::<Vec<_>>()
+    };
+    let mut places: HashMap<&str, usize, FixedState> = HashMap::default();
+    places.extend(after(was).into_iter().zip(0..));
+    let on_both = |id| Some((id, *places.get(id)?));
+    let both: Vec<_> = after(is).into_iter().filter_map(on_both).collect();
+
+    // The longest that are in the order they were. Of those of each length that end so far, `ends` has the one that ends
+    // soonest, and `before` the one before each.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before = Vec::with_capacity(both.len());
+    for (i, &(_, place)) in both.iter().enumerate() {
+        let longer = ends.partition_point(|&end| both[end].1 < place);
+        before.push(longer.checked_sub(1).map(|shorter| ends[shorter]));
+        match ends.get_mut(longer) {
+            Some(end) => *end = i,
+            None => ends.push(i),
+        }
+    }
+    if (both.len() - ends.len()) * 16 > both.len() {
+        return None;
+    }
+    let mut stays = vec![false; both.len()];
+    let mut last = ends.last().copied();
+    while let Some(i) = last {
+        stays[i] = true;
+        last = before[i];
+    }
+    let moved = both.iter().zip(stays).filter(|(_, stays)| !stays);
+    Some(moved.map(|((id, _), _)| *id).collect())
 }
 
 /// The text around some parts that are not in it, and where they are not.
@@ -576,6 +619,51 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_changed_places_is_sent_and_not_its_list() {
+        let rows = |ids: &[u32]| page("1", &ids.iter().map(|id| (*id, "a")).collect::<Vec<_>>());
+        let ids: Vec<u32> = (0..40).collect();
+        let to = |from: usize, to: usize| {
+            let mut ids = ids.clone();
+            let id = ids.remove(from);
+            ids.insert(to, id);
+            ids
+        };
+        for (from, place, whereabouts) in [
+            (30, 0, "selector [id=\"list\"]|mode prepend"),
+            (30, 10, "selector [id=\"r9\"]|mode after"),
+            (3, 39, "selector [id=\"r39\"]|mode after"),
+        ] {
+            let said = said(&rows(&ids), &rows(&to(from, place)));
+            let removed = format!("selector [id=\"r{from}\"]|mode remove");
+            assert_eq!(said.len(), 2);
+            assert_eq!(said[0], removed);
+            assert!(said[1].starts_with(whereabouts), "{said:?}");
+            let row = format!("<li id=\"r{from}\">a</li>");
+            assert!(said[1].ends_with(&row), "{said:?}");
+        }
+
+        let mut two = to(30, 0);
+        two.swap(20, 21);
+        assert_eq!(said(&rows(&ids), &rows(&two)).len(), 3, "each is put back");
+        // With one gone, one new and one that is written differently.
+        let mut is = to(30, 0);
+        is.remove(5);
+        is.insert(12, 90);
+        let is = rows(&is).replace("<li id=\"r20\">a", "<li id=\"r20\">b");
+        assert_eq!(said(&rows(&ids), &is).len(), 4);
+    }
+
+    #[test]
+    fn a_list_that_is_short_or_much_reordered_is_sent_whole() {
+        let rows = |ids: Vec<u32>| page("1", &ids.iter().map(|id| (*id, "a")).collect::<Vec<_>>());
+        let whole = |was: Vec<u32>, is: Vec<u32>| {
+            assert!(said(&rows(was), &rows(is))[0].starts_with("<ul id=\"list\">"));
+        };
+        whole(vec![1, 2, 3, 4], vec![4, 1, 2, 3]);
+        whole((0..40).collect(), (0..40).rev().collect());
+    }
+
+    #[test]
     fn many_rows_that_changed_are_sent_as_their_list() {
         let rows = |changed: u32| {
             let rows = (0..200).map(|id| (id, if id < changed { "new" } else { "old" }));
@@ -709,5 +797,66 @@ mod tests {
             was = is;
         }
         assert_eq!(whole, 0, "there is always an element around what changed");
+    }
+
+    /// Two lists of rows that change places, within one and between them, among others that come, go and change.
+    #[test]
+    fn whatever_changes_places_the_page_ends_as_it_is() {
+        let mut number = 11_u64;
+        let mut below = |n: usize| {
+            number = number
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            usize::try_from(number >> 33).unwrap() % n
+        };
+        let draw = |lists: &[Vec<(usize, usize)>; 2]| {
+            let list = |rows: &[(usize, usize)]| {
+                let rows = rows.iter().map(|(id, text)| {
+                    // Text of no element's own beside some, which cannot be put back with them.
+                    let beside = if id % 40 == 0 { "beside" } else { "" };
+                    format!("\n  <li id=\"r{id}\"><i id=\"i{id}\">{text}</i></li>{beside}")
+                });
+                rows.collect::<String>()
+            };
+            let [a, b] = lists.each_ref().map(|rows| list(rows));
+            format!("<body><ul id=\"a\">{a}</ul><ul id=\"b\">{b}\n</ul></body>")
+        };
+        let mut lists = [
+            (0..60).map(|id| (id, 0)).collect::<Vec<_>>(),
+            (60..90).map(|id| (id, 0)).collect(),
+        ];
+        let mut new = 90;
+        let (mut alone, mut changes) = (0, 0);
+        let mut was = draw(&lists);
+        for _ in 0..600 {
+            for _ in 0..=below(3) {
+                let (from, to) = (below(2), below(2));
+                let at = below(lists[from].len());
+                match below(8) {
+                    0 => lists[from][at].1 += 1,
+                    1 if lists[from].len() > 20 => {
+                        lists[from].remove(at);
+                    }
+                    2 => {
+                        lists[from].insert(at, (new, 0));
+                        new += 1;
+                    }
+                    _ if lists[from].len() > 20 => {
+                        let row = lists[from].remove(at);
+                        let place = below(lists[to].len() + 1);
+                        lists[to].insert(place, row);
+                    }
+                    _ => {}
+                }
+            }
+            let is = draw(&lists);
+            if is != was {
+                changes += 1;
+                let sent = sent(&was, &is);
+                alone += usize::from(!sent.iter().any(|event| event.contains("<ul")));
+            }
+            was = is;
+        }
+        assert!(alone * 2 > changes, "{alone} of {changes} without a list");
     }
 }

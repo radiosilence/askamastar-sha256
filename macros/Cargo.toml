@@ -11,8 +11,6 @@ include = ["src/", "LICENSE-MIT", "LICENSE-APACHE"]
 proc-macro = true
 
 [dependencies]
-# askama's own parser, at askama's version: the blocks it finds are the ones askama draws.
-askama_parser = "0.16.1"
 proc-macro2 = "1.0.103"
 quote = "1.0.42"
 syn = { version = "3.0.10", features = ["full"] }

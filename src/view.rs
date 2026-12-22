@@ -1,12 +1,14 @@
 //! A page as it was drawn, and what turns one drawing into the next.
 
-use std::cmp::Reverse;
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::collections::HashSet;
+use std::hash::BuildHasher as _;
 use std::ops::Range;
 
-use askama_datastar::Html;
+use askama_datastar::{ElementPatchMode, Html, PatchElements};
+use foldhash::fast::FixedState;
 
 use crate::body::versioned;
+use crate::parts::{Part, Parts, Same, is_blank};
 
 /// What a page draws. [`view`](macro@crate::view) implements it.
 #[diagnostic::on_unimplemented(
@@ -14,293 +16,698 @@ use crate::body::versioned;
     note = "a view is a struct under `#[askamastar::view(\"template.html\")]`"
 )]
 pub trait View {
-    /// How many regions the page has.
-    #[doc(hidden)]
-    const REGIONS: usize = 0;
-
     /// The whole page.
     ///
     /// # Errors
     ///
     /// The template's own.
     fn draw(&self) -> askama::Result<String>;
-
-    /// One region by itself.
-    #[doc(hidden)]
-    fn region(&self, region: usize) -> askama::Result<String> {
-        unreachable!(
-            "the page has {} regions, and this is {region}",
-            Self::REGIONS
-        )
-    }
 }
 
-/// A page as it was drawn, and where on it each region is.
+/// A page as it was drawn.
 #[derive(Clone, Debug)]
 pub struct Drawn {
-    whole: String,
-    /// `None` is a region that is not on the page: a block of a template this one extends, in the place of which it
-    /// draws something else.
-    places: Vec<Option<Range<usize>>>,
+    html: String,
+    parts: Parts,
 }
 
 impl Drawn {
-    /// To be sent whole, and not followed.
-    pub fn once(view: &impl View) -> askama::Result<Self> {
-        Ok(Self {
-            whole: view.draw()?,
-            places: Vec::new(),
-        })
-    }
-
-    /// To be followed by [`next`](Self::next).
-    pub fn first<V: View>(view: &V) -> askama::Result<Self> {
-        let whole = view.draw()?;
-        let places = (0..V::REGIONS).map(|i| Ok(place(&whole, &view.region(i)?)));
-        Ok(Self {
-            places: places.collect::<askama::Result<_>>()?,
-            whole,
-        })
-    }
-
-    /// Names what is drawn, the same for the same page. Two builds of a server may disagree, which costs a redraw.
-    pub fn version(&self) -> String {
-        let mut hasher = DefaultHasher::new();
-        self.whole.hash(&mut hasher);
-        format!("{:016x}", hasher.finish())
-    }
-
-    pub fn page(&self) -> Html {
-        versioned(&self.whole, &self.version())
-    }
-
-    /// The page as it is now, and what one showing this is sent to show it. `None` if that is nothing.
-    ///
-    /// The page is drawn whole, so no change is missed. A region is drawn by itself only to find where it is, and one
-    /// that is all before or all after what changed is where it was.
-    pub fn next(&self, view: &impl View) -> askama::Result<Option<(Self, Html)>> {
-        let whole = view.draw()?;
-        if whole == self.whole {
-            return Ok(None);
+    pub fn new(html: String) -> Self {
+        Self {
+            parts: Parts::of(&html),
+            html,
         }
-        let (was, is) = (self.whole.as_bytes(), whole.as_bytes());
-        let before = same_start(was, is);
-        let after = same_end(&was[before..], &is[before..]);
-        let (was_after, is_after) = (was.len() - after, is.len() - after);
-        let places = self.places.iter().enumerate();
-        let places = places.map(|(i, place_was)| match place_was {
-            Some(at) if at.end <= before => Ok(Some(at.clone())),
-            Some(at) if at.start >= was_after => {
-                let moved = |i: usize| i - was_after + is_after;
-                Ok(Some(moved(at.start)..moved(at.end)))
-            }
-            _ => Ok(place(&whole, &view.region(i)?)),
-        });
-        let now = Self {
-            places: places.collect::<askama::Result<_>>()?,
-            whole,
-        };
-        let sent = now.since(self);
-        Ok(Some((now, sent)))
     }
 
-    fn since(&self, before: &Self) -> Html {
-        let (was, is) = (before.whole.as_bytes(), self.whole.as_bytes());
-        let places = before.places.iter().zip(&self.places);
-        let mut changed: Vec<Change> = places
-            .filter_map(|(was, is)| Some((was.clone()?, is.clone()?)))
-            .filter(|(a, b)| was[a.clone()] != is[b.clone()])
-            .collect();
-        // One around another comes before it.
-        changed.sort_by_key(|(at, _)| (at.start, Reverse(at.end)));
-        match regions(was, is, &(0..was.len(), 0..is.len()), &changed) {
-            Some(sent) => {
-                let sent = sent.into_iter().map(|at| &self.whole[at]);
-                Html::trusted(sent.collect::<String>())
+    /// The page as it is now, and what one showing this is sent to show it, in order. `None` if it does already.
+    ///
+    /// Both are compared from the outside in. Where the only difference between two elements is in the elements with an
+    /// `id` inside them, those are what is sent; where there is any other, the element is, and in the end the page.
+    /// So whatever is sent, the page it makes is this one, but for the space that is left where something was removed.
+    ///
+    /// The last event brings the version, so that a page that has only some of them is not taken for one that has all.
+    pub fn next(&self, html: String) -> Option<(Self, Vec<PatchElements>)> {
+        let same = same(self.html.as_bytes(), html.as_bytes())?;
+        let now = Self {
+            parts: self.parts.next(&self.html, &html, same),
+            html,
+        };
+        let mut events = match changes(&Inside::page(self), &Inside::page(&now), same) {
+            Some(changes) if size(&changes) < now.html.len() => now.events(self, &changes),
+            _ => vec![whole(&now.html).patch()],
+        };
+        if let Some(last) = events.pop() {
+            events.push(last.id(version(&now.html)));
+        }
+        Some((now, events))
+    }
+
+    fn events(&self, before: &Self, changes: &[Change]) -> Vec<PatchElements> {
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        // By what the browser has to be reading for each to be an element: it drops a `<tr>` that comes after a `<p>`.
+        let mut swapped: Vec<(&str, String)> = Vec::new();
+        for change in changes {
+            match change {
+                Change::Removed(id) => removed.push(by_id(&before.html[id.clone()])),
+                Change::Added(at, mode, id) => {
+                    let added_here = Html::trusted(&self.html[at.clone()]).patch();
+                    let id = by_id(&self.html[id.clone()]);
+                    added.push(added_here.selector(id).mode(*mode));
+                }
+                Change::Changed(at) => {
+                    let html = &self.html[at.clone()];
+                    let inside = read_inside(html);
+                    match swapped.iter_mut().find(|(other, _)| *other == inside) {
+                        Some((_, together)) => together.push_str(html),
+                        None => swapped.push((inside, html.to_owned())),
+                    }
+                }
             }
-            None => self.page(),
+        }
+        // One that moved from one list to another has left the first before it is put in the second.
+        let mut events = Vec::new();
+        if !removed.is_empty() {
+            events.push(PatchElements::new_remove(removed.join(",")));
+        }
+        let swapped = swapped.into_iter();
+        events.extend(swapped.map(|(_, html)| Html::trusted(html).patch()));
+        events.extend(added);
+        events
+    }
+}
+
+/// What an element is only read inside of, if anything, by its name.
+fn read_inside(html: &str) -> &'static str {
+    let name = html[1..].split(|c: char| !c.is_ascii_alphanumeric());
+    match &*name.take(1).collect::<String>().to_ascii_lowercase() {
+        "td" | "th" => "tr",
+        "tr" => "tbody",
+        "tbody" | "thead" | "tfoot" | "caption" | "colgroup" => "table",
+        "col" => "colgroup",
+        _ => "",
+    }
+}
+
+/// How much of two pages is the same. `None` if all of both is.
+fn same(was: &[u8], is: &[u8]) -> Option<Same> {
+    /// Compared this much at a time, which is many times faster than by the byte.
+    const CHUNK: usize = 64;
+    if was == is {
+        return None;
+    }
+    let chunks = was.as_chunks::<CHUNK>().0.iter().zip(is.as_chunks().0);
+    let mut before = chunks.take_while(|(a, b)| a == b).count() * CHUNK;
+    let bytes = was[before..].iter().zip(&is[before..]);
+    before += bytes.take_while(|(a, b)| a == b).count();
+
+    let (was_left, is_left) = (&was[before..], &is[before..]);
+    let chunks =
+        (was_left.as_rchunks::<CHUNK>().1.iter().rev()).zip(is_left.as_rchunks().1.iter().rev());
+    let mut after = chunks.take_while(|(a, b)| a == b).count() * CHUNK;
+    let bytes = (was_left[..was_left.len() - after].iter().rev())
+        .zip(is_left[..is_left.len() - after].iter().rev());
+    after += bytes.take_while(|(a, b)| a == b).count();
+    Some(Same {
+        before,
+        was_after: was.len() - after,
+        is_after: is.len() - after,
+    })
+}
+
+/// `html`, a page, with its version written in.
+pub fn whole(html: &str) -> Html {
+    versioned(html, &version(html))
+}
+
+/// Names a page, the same for the same page whichever process drew it.
+pub fn version(html: &str) -> String {
+    format!("{:016x}", FixedState::default().hash_one(html))
+}
+
+/// A selector for an `id` that needs no escaping.
+fn by_id(id: &str) -> String {
+    format!("[id=\"{id}\"]")
+}
+
+/// Something to be done to the page as it was.
+enum Change {
+    /// The element with this `id`, by where that is in the page as it was.
+    Removed(Range<usize>),
+    /// This is to be put before, after or inside the element with this `id`.
+    Added(Range<usize>, ElementPatchMode, Range<usize>),
+    /// This is to take the place of the element with its `id`.
+    Changed(Range<usize>),
+}
+
+/// About as many bytes as it takes to say `changes`.
+fn size(changes: &[Change]) -> usize {
+    let size = |change: &Change| match change {
+        Change::Removed(id) => id.len() + 8,
+        Change::Added(at, _, id) => at.len() + id.len() + 120,
+        Change::Changed(at) => at.len(),
+    };
+    changes.iter().map(size).sum()
+}
+
+/// What is inside an element, or the page.
+struct Inside<'a> {
+    page: &'a Drawn,
+    at: Range<usize>,
+    /// The element's `id`, unless this is the page.
+    id: Option<&'a Range<usize>>,
+    /// The parts directly inside.
+    parts: Vec<&'a Part>,
+    /// How many are inside those as well.
+    all: usize,
+}
+
+impl<'a> Inside<'a> {
+    fn page(page: &'a Drawn) -> Self {
+        Self::new(page, 0..page.html.len(), None, 0..page.parts.all.len())
+    }
+
+    fn part(page: &'a Drawn, part: &'a Part) -> Self {
+        let first = page
+            .parts
+            .all
+            .partition_point(|p| p.at.start <= part.at.start);
+        Self::new(page, part.inner.clone(), Some(&part.id), first..part.next)
+    }
+
+    fn new(
+        page: &'a Drawn,
+        at: Range<usize>,
+        id: Option<&'a Range<usize>>,
+        within: Range<usize>,
+    ) -> Self {
+        let all = within.len();
+        let mut parts = Vec::new();
+        let mut next = within.start;
+        while next < within.end {
+            parts.push(&page.parts.all[next]);
+            next = page.parts.all[next].next;
+        }
+        Self {
+            page,
+            at,
+            id,
+            parts,
+            all,
+        }
+    }
+
+    fn id_of(&self, part: usize) -> Option<&'a str> {
+        let part = self.parts.get(part)?;
+        Some(&self.page.html[part.id.clone()])
+    }
+
+    fn ids(&self) -> HashSet<&'a str, FixedState> {
+        (0..self.parts.len())
+            .filter_map(|i| self.id_of(i))
+            .collect()
+    }
+
+    /// The `id` to put a part inside of this by. `None` for a `<tr>` in a `<table>`, which a browser reading the page puts
+    /// in a `<tbody>` nobody wrote.
+    fn around(&self, part: usize) -> Option<Range<usize>> {
+        let id = self.id?;
+        let tag = &self.page.html[self.page.html[..id.start].rfind('<')?..];
+        let is_table = tag.get(..6)?.eq_ignore_ascii_case("<table");
+        let row = read_inside(&self.page.html[self.parts[part].at.clone()]) == "tbody";
+        (!(is_table && row)).then(|| id.clone())
+    }
+
+    /// Where the space before a part starts: the end of the one before, or of the element's own tag.
+    fn after(&self, part: usize) -> usize {
+        part.checked_sub(1)
+            .map_or(self.at.start, |before| self.parts[before].at.end)
+    }
+
+    /// Where the space before a part ends, which may be the one after the last.
+    fn before(&self, part: usize) -> usize {
+        self.parts.get(part).map_or(self.at.end, |p| p.at.start)
+    }
+
+    /// What is written before a part, since the one before it.
+    fn between(&self, part: usize) -> &'a str {
+        &self.page.html[self.after(part)..self.before(part)]
+    }
+}
+
+/// What makes `was` into `is`. `None` if that takes more than changing the parts inside.
+fn changes(was: &Inside<'_>, is: &Inside<'_>, same: Same) -> Option<Vec<Change>> {
+    let mut changes = Vec::new();
+    // Which are on both, once it matters.
+    let mut ids = None;
+    let (mut i, mut j) = (0, 0);
+    loop {
+        let (i_from, j_from) = (i, j);
+        // To the next that is on both.
+        while was.id_of(i) != is.id_of(j) {
+            let (were, are) = ids.get_or_insert_with(|| (was.ids(), is.ids()));
+            if was.id_of(i).is_some_and(|id| !are.contains(id)) {
+                i += 1;
+            } else if is.id_of(j).is_some_and(|id| !were.contains(id)) {
+                j += 1;
+            } else {
+                return None; // They are in another order.
+            }
+        }
+        if (i, j) == (i_from, j_from) {
+            if was.between(i) != is.between(j) {
+                return None;
+            }
+        } else {
+            let removed = was.parts[i_from..i].iter();
+            changes.extend(removed.map(|part| Change::Removed(part.id.clone())));
+            let mut left = Without::default();
+            left.text.push_str(was.between(i_from));
+            for part in i_from + 1..=i {
+                left.seam();
+                left.text.push_str(was.between(part));
+            }
+            if !left.is_drawn_as(&added(is, j_from..j, &mut changes)?) {
+                return None;
+            }
+        }
+        let (Some(old), Some(new)) = (was.parts.get(i), is.parts.get(j)) else {
+            // A browser takes about 0.4 ms over an element changed or removed alone, and 0.01 ms over one in a list that
+            // is as it was, so many are quicker in what they are in, though it is more to send.
+            let many = changes.len() > 128 && changes.len() * 32 > is.all;
+            return (!many).then_some(changes);
+        };
+        let (old_html, new_html) = (&was.page.html, &is.page.html);
+        let untouched = old.at.end <= same.before || old.at.start >= same.was_after;
+        if !untouched && old_html[old.at.clone()] != new_html[new.at.clone()] {
+            let same_tag =
+                old_html[old.at.start..old.inner.start] == new_html[new.at.start..new.inner.start];
+            let inside = same_tag
+                .then(|| (Inside::part(was.page, old), Inside::part(is.page, new)))
+                .and_then(|(was, is)| self::changes(&was, &is, same));
+            match inside {
+                Some(inside) if size(&inside) < new.at.len() => changes.extend(inside),
+                _ => changes.push(Change::Changed(new.at.clone())),
+            }
+        }
+        i += 1;
+        j += 1;
+    }
+}
+
+/// The text around some parts that are not in it, and where they are not.
+#[derive(Default)]
+struct Without {
+    text: String,
+    seams: Vec<usize>,
+}
+
+impl Without {
+    fn seam(&mut self) {
+        self.seams.push(self.text.len());
+    }
+
+    /// The space at `at`, and whether a part was next to it.
+    fn space(&self, at: usize) -> (&str, bool) {
+        let rest = &self.text[at..];
+        let space = &rest[..rest.len() - rest.trim_ascii_start().len()];
+        let first = self.seams.partition_point(|&seam| seam < at);
+        let seam = self.seams.get(first);
+        (space, seam.is_some_and(|&seam| seam <= at + space.len()))
+    }
+
+    /// Whether this is drawn as `other` is. Where a part was, one space is as good as several, and not as none.
+    /// Anywhere else it is what the page says, and may be in a `<pre>`.
+    fn is_drawn_as(&self, other: &Self) -> bool {
+        let (mut at, mut other_at) = (0, 0);
+        loop {
+            let ((space, seam), (other_space, other_seam)) =
+                (self.space(at), other.space(other_at));
+            let alike = (seam || other_seam) && !space.is_empty() && !other_space.is_empty();
+            if space != other_space && !alike {
+                return false;
+            }
+            at += space.len();
+            other_at += other_space.len();
+            let word = |text: &str| {
+                text.find(|c: char| c.is_ascii_whitespace())
+                    .unwrap_or(text.len())
+            };
+            let (rest, other_rest) = (&self.text[at..], &other.text[other_at..]);
+            let (len, other_len) = (word(rest), word(other_rest));
+            if rest[..len] != other_rest[..other_len] {
+                return false;
+            }
+            if len == 0 {
+                return true;
+            }
+            at += len;
+            other_at += len;
         }
     }
 }
 
-/// Where something was, and where it is.
-type Change = (Range<usize>, Range<usize>);
-
-/// Which of the regions `inside` a part of the page make all of its difference when they are swapped, by where they are
-/// now. `None` if they do not, because something around them changed too: then the part is sent.
-fn regions(was: &[u8], is: &[u8], part: &Change, inside: &[Change]) -> Option<Vec<Range<usize>>> {
-    let mut sent = Vec::new();
-    let (mut a, mut b) = (part.0.start, part.1.start);
-    let mut rest = inside;
-    while let [region, others @ ..] = rest {
-        let within = others.iter().take_while(|(at, _)| at.end <= region.0.end);
-        let (within, next) = others.split_at(within.count());
-        // No such range if they are not in the order they were.
-        if was.get(a..region.0.start)? != is.get(b..region.1.start)? {
+/// How to put `parts` where they are, those with only space between them at once, and what is written around them that
+/// does not come with them. `None` if there is nothing with an `id` beside them to put them by.
+fn added(is: &Inside<'_>, parts: Range<usize>, changes: &mut Vec<Change>) -> Option<Without> {
+    let mut written = Without::default();
+    let mut from = parts.start;
+    let mut start = is.after(from);
+    while from < parts.end {
+        let more = (from + 1..parts.end).take_while(|&part| is_blank(is.between(part)));
+        let to = from + 1 + more.count();
+        let (first, last) = (&is.parts[from].at, &is.parts[to - 1].at);
+        if start == is.after(from) && is_blank(is.between(from)) {
+            let at = start..last.end;
+            changes.push(match from.checked_sub(1) {
+                Some(before) => {
+                    Change::Added(at, ElementPatchMode::After, is.parts[before].id.clone())
+                }
+                None => Change::Added(at, ElementPatchMode::Prepend, is.around(from)?),
+            });
+            start = last.end;
+        } else if is_blank(is.between(to)) {
+            let at = first.start..is.before(to);
+            written.text.push_str(&is.page.html[start..first.start]);
+            start = at.end;
+            changes.push(match is.parts.get(to) {
+                Some(after) => Change::Added(at, ElementPatchMode::Before, after.id.clone()),
+                None => Change::Added(at, ElementPatchMode::Append, is.around(from)?),
+            });
+        } else {
             return None;
         }
-        match regions(was, is, region, within) {
-            Some(regions) => sent.extend(regions),
-            None => sent.push(region.1.clone()),
-        }
-        (a, b) = (region.0.end, region.1.end);
-        rest = next;
+        written.seam();
+        from = to;
     }
-    (was.get(a..part.0.end)? == is.get(b..part.1.end)?).then_some(sent)
-}
-
-/// Where `region` is on the page. Its first characters are looked for, and the rest compared there: preparing to search
-/// for a long text takes longer than drawing it.
-fn place(page: &str, region: &str) -> Option<Range<usize>> {
-    let start = &region[..region.floor_char_boundary(32)];
-    let mut starts = page.match_indices(start).map(|(at, _)| at);
-    let at = starts.find(|&at| page[at..].starts_with(region))?;
-    Some(at..at + region.len())
-}
-
-/// Compared this much at a time, which is many times faster than by the byte.
-const CHUNK: usize = 64;
-
-fn same_start(a: &[u8], b: &[u8]) -> usize {
-    let chunks = a.as_chunks::<CHUNK>().0.iter().zip(b.as_chunks().0);
-    let same = chunks.take_while(|(a, b)| a == b).count() * CHUNK;
-    let bytes = a[same..].iter().zip(&b[same..]);
-    same + bytes.take_while(|(a, b)| a == b).count()
-}
-
-fn same_end(a: &[u8], b: &[u8]) -> usize {
-    let (a_chunks, b_chunks) = (a.as_rchunks::<CHUNK>().1, b.as_rchunks().1);
-    let chunks = a_chunks.iter().rev().zip(b_chunks.iter().rev());
-    let same = chunks.take_while(|(a, b)| a == b).count() * CHUNK;
-    let (a, b) = (&a[..a.len() - same], &b[..b.len() - same]);
-    let bytes = a.iter().rev().zip(b.iter().rev());
-    same + bytes.take_while(|(a, b)| a == b).count()
+    written
+        .text
+        .push_str(&is.page.html[start..is.before(parts.end)]);
+    Some(written)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawn, View};
+    use std::fmt::Write as _;
 
-    struct Page<const N: usize> {
-        whole: String,
-        regions: [String; N],
+    use super::{Drawn, read_inside, version};
+    use crate::parts::Parts;
+
+    /// A browser: `html` after each event, by what Datastar does with it.
+    fn apply(html: &str, event: &str) -> String {
+        let line = |name: &str| {
+            let of = event.lines().filter_map(|line| line.strip_prefix("data: "));
+            let of: Vec<_> = of.filter_map(|line| line.strip_prefix(name)).collect();
+            (!of.is_empty()).then(|| of.join("\n"))
+        };
+        let (mode, elements) = (line("mode "), line("elements ").unwrap_or_default());
+        if elements.contains("</body>") {
+            return elements;
+        }
+        let find = |html: &str, id: &str| {
+            let all = Parts::of(html).all;
+            let part = all.into_iter().find(|part| &html[part.id.clone()] == id);
+            part.unwrap_or_else(|| panic!("no {id} in {html}"))
+        };
+        let mut html = html.to_owned();
+        let ids = line("selector ").unwrap_or_default();
+        let mut ids = ids
+            .split(',')
+            .map(|id| id.trim_start_matches("[id=\"").trim_end_matches("\"]"));
+        match mode.as_deref() {
+            Some("remove") => {
+                for id in ids {
+                    html.replace_range(find(&html, id).at, "");
+                }
+            }
+            Some(mode) => {
+                let part = find(&html, ids.next().unwrap());
+                let at = match mode {
+                    "before" => part.at.start,
+                    "after" => part.at.end,
+                    "prepend" => part.inner.start,
+                    "append" => part.inner.end,
+                    other => panic!("{other}"),
+                };
+                html.insert_str(at, &elements);
+            }
+            None => {
+                let mut next = 0;
+                let all = Parts::of(&elements).all;
+                let first = read_inside(&elements);
+                while let Some(part) = all.get(next) {
+                    let inside = read_inside(&elements[part.at.clone()]);
+                    assert_eq!(inside, first, "a browser drops it from {elements}");
+                    let was = find(&html, &elements[part.id.clone()]).at;
+                    html.replace_range(was, &elements[part.at.clone()]);
+                    next = part.next;
+                }
+            }
+        }
+        html
     }
 
-    impl<const N: usize> View for Page<N> {
-        const REGIONS: usize = N;
-
-        fn draw(&self) -> askama::Result<String> {
-            Ok(self.whole.clone())
+    /// The events that take a page from `was` to `is`, checked to do that.
+    fn sent(was: &str, is: &str) -> Vec<String> {
+        let (now, events) = Drawn::new(was.to_owned()).next(is.to_owned()).unwrap();
+        assert_eq!(now.html, is);
+        assert_eq!(now.parts, Parts::of(is), "read as if afresh, from {was}");
+        let events: Vec<String> = events
+            .iter()
+            .map(|event| event.as_datastar_event().to_string())
+            .collect();
+        let shown = events
+            .iter()
+            .fold(was.to_owned(), |html, event| apply(&html, event));
+        // Where something was removed, the space on both sides of it is left.
+        let spaced = |html: &str| html.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(spaced(&shown), spaced(is), "from {was}\nby {events:#?}");
+        // Not in one of these, where it shows.
+        let kept = |html: &str| -> Vec<String> {
+            let of = html.split("<pre>").skip(1);
+            of.map(|of| of.split("</pre>").next().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(kept(&shown), kept(is), "from {was}\nby {events:#?}");
+        let id = format!("id: {}", version(is));
+        for (i, event) in events.iter().enumerate() {
+            assert_eq!(
+                event.contains(&id),
+                i + 1 == events.len(),
+                "only the last has it"
+            );
         }
-
-        fn region(&self, region: usize) -> askama::Result<String> {
-            Ok(self.regions[region].clone())
-        }
+        events
     }
 
-    /// What a page showing the first is sent for each of the others in turn, `None` standing for the whole page.
-    fn sent<const N: usize>(pages: &[Page<N>]) -> Vec<Option<String>> {
-        let mut shown = Drawn::first(&pages[0]).unwrap();
-        let mut all = Vec::new();
-        for page in &pages[1..] {
-            let (now, sent) = shown.next(page).unwrap().expect("it differs");
-            all.push((sent != now.page()).then(|| sent.as_str().to_owned()));
-            shown = now;
-        }
-        all
+    /// Only what is said of the elements.
+    fn said(was: &str, is: &str) -> Vec<String> {
+        let events = sent(was, is).into_iter().map(|event| {
+            let lines = event.lines().filter_map(|line| line.strip_prefix("data: "));
+            let lines: Vec<_> = lines
+                .map(|line| line.trim_start_matches("elements "))
+                .collect();
+            lines.join("|")
+        });
+        events.collect()
     }
 
-    /// A list inside a section, and a count outside it.
-    fn page(count: &str, heading: &str, list: &str, foot: &str) -> Page<3> {
-        let count = format!("<b id=\"count\">{count}</b>");
-        let list = format!("<ul id=\"list\">{list}</ul>");
-        let main = format!("<main id=\"main\"><h1>{heading}</h1>{list}</main>");
-        Page {
-            whole: format!("<body>{count}{main}<p>{foot}</p></body>"),
-            regions: [count, main, list],
+    fn page(count: &str, rows: &[(u32, &str)]) -> String {
+        let mut html = format!("<body><b id=\"count\">{count}</b><ul id=\"list\">");
+        for (id, text) in rows {
+            write!(html, "\n  <li id=\"r{id}\">{text}</li>").unwrap();
+        }
+        html + "\n</ul><p>foot, which is long enough that a page is more to send than a row is</p></body>"
+    }
+
+    #[test]
+    fn what_changed_is_sent_and_nothing_around_it() {
+        let was = page("1", &[(1, "a"), (2, "b"), (3, "c")]);
+        let said = |count, rows: &[(u32, &str)]| said(&was, &page(count, rows));
+        assert_eq!(
+            said("2", &[(1, "a"), (2, "x"), (3, "c")]),
+            ["<b id=\"count\">2</b><li id=\"r2\">x</li>"]
+        );
+        assert_eq!(
+            said("1", &[(1, "a"), (3, "c")]),
+            ["selector [id=\"r2\"]|mode remove"]
+        );
+    }
+
+    #[test]
+    fn what_was_added_is_put_where_it_goes() {
+        let long = "a row that is longer than what is said of where to put another".repeat(3);
+        let rows = |ids: &[u32]| page("1", &ids.iter().map(|id| (*id, &*long)).collect::<Vec<_>>());
+        for (ids, whereabouts) in [
+            (
+                &[9, 1, 2, 3][..],
+                &["selector [id=\"list\"]|mode prepend"][..],
+            ),
+            (&[1, 9, 2, 3], &["selector [id=\"r1\"]|mode after"]),
+            (&[1, 2, 3, 8, 9], &["selector [id=\"r3\"]|mode after"]),
+            (
+                &[9, 1, 3],
+                &[
+                    "selector [id=\"r2\"]|mode remove",
+                    "selector [id=\"list\"]|mode prepend",
+                ],
+            ),
+        ] {
+            let said = said(&rows(&[1, 2, 3]), &rows(ids));
+            assert_eq!(said.len(), whereabouts.len());
+            for (said, whereabouts) in said.iter().zip(whereabouts) {
+                assert!(said.starts_with(whereabouts), "{said}");
+            }
         }
     }
 
     #[test]
-    fn only_the_regions_that_differ_are_sent() {
-        let long = "long ".repeat(50);
-        let sent = sent(&[
-            page("1", "h", "a", "f"),
-            page("2", "h", "b", "f"),
-            page("2", "h", &long, "f"),
-            page("10", "h", &long, "f"),
-            page("10", "h", "", "f"),
-        ]);
-        let list = |list: &str| Some(format!("<ul id=\"list\">{list}</ul>"));
-        let count = |count: &str| format!("<b id=\"count\">{count}</b>");
-        assert_eq!(sent[0], Some(count("2") + "<ul id=\"list\">b</ul>"));
-        assert_eq!(sent[1], list(&long));
-        assert_eq!(sent[2], Some(count("10")));
-        assert_eq!(sent[3], list(""));
+    fn a_change_outside_every_part_sends_what_is_around_it() {
+        let was = page("1", &[(1, "a"), (2, "b")]);
+        let is = was.replace("foot", "new");
+        assert_eq!(said(&was, &is).len(), 1);
+        assert!(said(&was, &is)[0].starts_with("<body>"));
+        let is = was.replace("<ul id=\"list\">", "<ul id=\"list\" class=\"x\">");
+        assert!(said(&was, &is)[0].starts_with("<ul id=\"list\" class=\"x\">"));
+        let is = page("1", &[(2, "b"), (1, "a")]);
+        assert!(
+            said(&was, &is)[0].starts_with("<ul id=\"list\">"),
+            "another order"
+        );
     }
 
     #[test]
-    fn the_region_around_another_is_sent_when_it_changed_too() {
-        let sent = sent(&[page("1", "h", "a", "f"), page("1", "new", "b", "f")]);
-        let main = "<main id=\"main\"><h1>new</h1><ul id=\"list\">b</ul></main>";
-        assert_eq!(sent, [Some(main.to_owned())]);
+    fn many_rows_that_changed_are_sent_as_their_list() {
+        let rows = |changed: u32| {
+            let rows = (0..200).map(|id| (id, if id < changed { "new" } else { "old" }));
+            page("1", &rows.collect::<Vec<_>>())
+        };
+        assert!(said(&rows(0), &rows(128))[0].starts_with("<li id=\"r0\">"));
+        assert!(said(&rows(0), &rows(129))[0].starts_with("<ul id=\"list\">"));
+        let all = page("1", &(0..200).map(|id| (id, "a")).collect::<Vec<_>>());
+        let from = |id| page("1", &(id..200).map(|id| (id, "a")).collect::<Vec<_>>());
+        assert!(said(&all, &from(128))[0].ends_with("mode remove"));
+        assert!(said(&all, &from(129))[0].starts_with("<ul id=\"list\">"));
     }
 
     #[test]
-    fn a_change_outside_every_region_sends_the_page() {
-        let sent = sent(&[page("1", "h", "a", "f"), page("1", "h", "b", "new")]);
-        assert_eq!(sent, [None]);
+    fn a_row_of_a_table_is_not_sent_after_what_is_not_one() {
+        let page = |n: u32| {
+            let foot = "long ".repeat(60);
+            format!(
+                "<body><b id=\"count\">{n}</b><table><caption id=\"c\">{n}</caption><tbody><tr id=\"r1\"><td>{n}</td></tr>\
+                 <tr id=\"r2\"><td>{n}</td></tr><tr id=\"r3\"><td id=\"cell\">{n}</td></tr></tbody></table><p>{foot}</p></body>"
+            )
+        };
+        assert_eq!(
+            said(&page(1), &page(2)),
+            [
+                "<b id=\"count\">2</b>",
+                "<caption id=\"c\">2</caption>",
+                "<tr id=\"r1\"><td>2</td></tr><tr id=\"r2\"><td>2</td></tr>",
+                "<td id=\"cell\">2</td>",
+            ]
+        );
+
+        let foot = "long ".repeat(60);
+        let table =
+            |rows: &str| format!("<body><table id=\"t\">{rows}</table><p>{foot}</p></body>");
+        let (one, two) = (
+            "<tr id=\"r1\"></tr>",
+            "<tr id=\"r2\"></tr><tr id=\"r1\"></tr>",
+        );
+        assert!(said(&table(one), &table(two))[0].starts_with("<table id=\"t\">"));
     }
 
     #[test]
-    fn a_region_moved_by_a_change_before_it_is_where_it_would_be_found() {
-        let after = page("100", "h", "a", "f");
-        let shown = Drawn::first(&page("1", "h", "a", "f")).unwrap();
-        let (now, _) = shown.next(&after).unwrap().unwrap();
-        assert_eq!(now.places, Drawn::first(&after).unwrap().places);
+    fn space_that_shows_is_not_taken_for_what_a_part_left() {
+        let page = |pre: &str, after: &str| {
+            let foot = "long ".repeat(60);
+            format!(
+                "<body><div id=\"all\"><i id=\"a\">a</i> <pre>{pre}</pre> {after}</div>{foot}</body>"
+            )
+        };
+        let row = "<i id=\"b\">b</i> ";
+        assert!(said(&page("a b", row), &page("a b", ""))[0].ends_with("mode remove"));
+        assert!(said(&page("a b", row), &page("a\nb", ""))[0].starts_with("<div id=\"all\">"));
+        assert!(said(&page("a b", ""), &page("a\nb", row))[0].starts_with("<div id=\"all\">"));
     }
 
     #[test]
     fn a_page_that_is_the_same_is_sent_nothing() {
-        let shown = Drawn::first(&page("1", "h", "a", "f")).unwrap();
-        assert!(shown.next(&page("1", "h", "a", "f")).unwrap().is_none());
+        let was = page("1", &[(1, "a")]);
+        assert!(Drawn::new(was.clone()).next(was).is_none());
     }
 
     #[test]
-    fn a_region_that_reads_like_markup_before_it_sends_the_page() {
-        let of = |text: &str| {
-            let region = format!("<i id=\"a\">{text}</i>");
-            Page {
-                whole: format!("<i id=\"a\">1</i>{region}"),
-                regions: [region],
+    fn a_part_that_moves_to_another_list_is_in_one_of_them() {
+        let of = |a: &str, b: &str| {
+            let foot = "long ".repeat(60);
+            format!("<body><ul id=\"a\">{a}</ul><ul id=\"b\">{b}</ul><p>{foot}</p></body>")
+        };
+        let (x, y, z) = (
+            "<li id=\"x\">1</li>",
+            "<li id=\"y\">2</li>",
+            "<li id=\"z\">3</li>",
+        );
+        sent(&of(&[x, y].concat(), z), &of(y, &[x, z].concat()));
+        sent(
+            &of(&[x, y].concat(), z),
+            &of(&["new", y].concat(), &[z, x].concat()),
+        );
+        sent(&of(x, z), &of("none", &[x, z].concat()));
+    }
+
+    /// Pages that differ in every way at once, from numbers that are the same each time.
+    #[test]
+    fn whatever_changes_the_page_ends_as_it_is() {
+        struct Numbers(u64);
+        impl Numbers {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                usize::try_from(self.0 >> 33).unwrap() % n
             }
-        };
-        assert_eq!(sent(&[of("1"), of("2")]), [None]);
-    }
-
-    #[test]
-    fn regions_that_changed_places_send_the_page() {
-        let of = |first: &str, second: &str| Page {
-            whole: format!("<body>{first}{second}</body>"),
-            regions: ["<i id=\"a\">1</i>".into(), "<i id=\"b\">2</i>".into()],
-        };
-        let (a, b) = ("<i id=\"a\">1</i>", "<i id=\"b\">2</i>");
-        assert_eq!(sent(&[of(a, b), of(b, a)]), [None]);
-    }
-
-    #[test]
-    fn a_region_that_is_not_on_the_page_is_not_sent() {
-        let of = |shown: &str, hidden: &str| {
-            let shown = format!("<i id=\"a\">{shown}</i>");
-            let hidden = format!("<i id=\"b\">{hidden}</i>");
-            Page {
-                whole: format!("<body>{shown}</body>"),
-                regions: [shown, hidden],
+        }
+        fn list(numbers: &mut Numbers, ids: &mut Vec<u32>, depth: u32) -> String {
+            let mut html = String::new();
+            for _ in 0..numbers.below(6) {
+                match numbers.below(9) {
+                    0 => html += "text",
+                    8 => html += ["<pre>a b</pre>", "<pre>a\nb</pre>"][numbers.below(2)],
+                    1 => html += "<br>",
+                    2 => html += "<hr class=\"a\"> ",
+                    _ if ids.is_empty() => {}
+                    _ => {
+                        // Near the first, so that most stay in order.
+                        let id = ids.remove(numbers.below(3).min(ids.len() - 1));
+                        let inside = if depth > 0 && numbers.below(2) == 0 {
+                            list(numbers, ids, depth - 1)
+                        } else {
+                            numbers.below(3).to_string()
+                        };
+                        let tag = ["", " class=\"b\""][usize::from(numbers.below(9) == 0)];
+                        write!(html, "\n<div id=\"e{id}\"{tag}>{inside}</div>").unwrap();
+                    }
+                }
             }
-        };
-        let sent = sent(&[of("1", "1"), of("2", "2")]);
-        assert_eq!(sent, [Some("<i id=\"a\">2</i>".to_owned())]);
-        let shown = Drawn::first(&of("1", "1")).unwrap();
-        assert!(shown.next(&of("1", "2")).unwrap().is_none());
+            html
+        }
+        let mut numbers = Numbers(7);
+        let mut pages = (0..4000).map(|_| {
+            let inside = list(&mut numbers, &mut (0..12).collect(), 2);
+            let foot = "long ".repeat(200);
+            format!("<body><div id=\"all\">{inside}</div><p>{foot}</p></body>")
+        });
+        let mut was = pages.next().unwrap();
+        let mut whole = 0;
+        for is in pages {
+            if is != was {
+                whole += usize::from(sent(&was, &is)[0].contains("</body>"));
+            }
+            was = is;
+        }
+        assert_eq!(whole, 0, "there is always an element around what changed");
     }
 }

@@ -56,7 +56,11 @@ pub trait Address: Route + Serialize + DeserializeOwned + Clone + fmt::Display {
             Relation::Elsewhere => "",
         };
         // Everything else HTML has a meaning for is percent-encoded in an address.
-        let href = to.replace('&', "&#38;");
+        let href = if to.contains('&') {
+            to.replace('&', "&#38;")
+        } else {
+            to
+        };
         Html::trusted(format!(" href=\"{href}\" data-visit{current}"))
     }
 
@@ -119,6 +123,16 @@ const NOTHING: &str = "\0";
 pub fn segment(path: &mut String, value: &impl Serialize) {
     let written = serde_html_form::to_string([("", value)])
         .expect("a parameter in a path is one value: text, a number or a unit variant");
+    // Most are numbers and words, which are written as they are.
+    if let Some(plain) = written.strip_prefix('=')
+        && !plain.is_empty()
+        && plain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        path.push_str(plain);
+        return;
+    }
     let pair = form_urlencoded::parse(written.as_bytes()).next();
     let text = match pair.as_ref().map_or("", |(_, value)| value) {
         "" | "." | ".." => NOTHING,

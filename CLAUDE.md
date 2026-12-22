@@ -13,7 +13,7 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 - **The address is the page's state.** What a page draws depends on its address and what it loads. Nothing is kept in signals, cookies or the stream's own memory that a reload would lose.
 - **A page is drawn one way.** A load, a visit in place and a live update all go through `Page::load` and `View::draw`; tested in `tests/notes.rs`.
 - **An address round-trips.** What `Display` writes, the extractor reads back as the same value, whatever the text; tested in `tests/routes.rs`.
-- **Sending regions never loses a change.** `Drawn::next` draws the whole page, and sends regions only if swapping them into the old page makes the new one; tested in `src/view.rs`.
+- **What is sent makes the page as it is.** The page is drawn whole at each change, and `Drawn::next` sends elements only if doing what it says to the old page makes the new one, space left by what was removed aside; tested in `src/view.rs` against thousands of generated pages.
 - **No address and no text reaches an expression.** The attributes in `src/body.rs` are constant, and read `data-at`, `action` and `href`; tested in `tests/notes.rs`.
 - **It works without scripts.** Every link has an `href` and every form an `action`; tested in `tests/notes.rs`.
 - **The page goes where an action's answer says as it goes anywhere else.** An action sent in place is told its redirect in an event, not redirected, since `fetch` would hide where it ended and could not leave the site; tested in `tests/routes.rs`.
@@ -27,6 +27,9 @@ Tests cover what the server sends, not what a browser does with it. After a chan
 - going back and then forward before the page before has come, which should stay;
 - typing quickly in a live search, and following a link before the last letter has settled;
 - following a link while a slow action is under way, which should stay where it leads, with nothing said on that page about the action;
+- an action that leads to the live page it is on, which should show what it did from the stream, and the same with the server restarted just before, which should fetch the page;
+- the same with an answer that sets a cookie the page shows, and with a login in front of the action, which should be reached;
+- a row of a table changing along with something outside the table;
 - pressing a slow action twice, one that answers with an error, and one that leads to the page it is on, which should not be left busy;
 - two forms that post to one address, the second sent before the first is answered;
 - two forms that lead to different pages, the second sent before the first is answered, which should end where the second leads;
@@ -66,16 +69,18 @@ mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 | File | What |
 |---|---|
 | `macros/src/route.rs` | `#[get]` and `#[post]`: the struct's `at`, setters, constants and extractor |
-| `macros/src/view.rs` | `#[view]`: finding the template's regions |
+| `macros/src/view.rs` | `#[view]`: a template as a `View` |
 | `src/route.rs` | `Route` and `Address`: reading and writing addresses |
 | `src/action.rs` | `Action`: a form that posts |
 | `src/back.rs` | `Back`: the page a form was sent from |
 | `src/page.rs` | `Page`: loading, serving and following a page |
-| `src/view.rs` | `View` and `Drawn`: what an open page is sent |
+| `src/view.rs` | `View` and `Drawn`: comparing two drawings, and what an open page is sent |
+| `src/parts.rs` | Reading the elements with an `id` out of a drawing |
 | `src/body.rs` | `head` and `body`: everything the browser is given |
 | `src/here.rs` | The page being drawn, for `aria-current` and `body` |
 | `src/router.rs` | `RouterExt`: pages and handlers on axum's router, the origin check, and how an action sent in place is told where to go |
 | `examples/notes.rs` | A whole application in one file; `tests/notes.rs` runs it |
 | `examples/downloads/` | A larger one, for what a live queue asks of a page; `tests/downloads.rs` runs it |
 | `benches/plain.rs` | The downloads example's list beside the same page wired by hand, for the README's figures |
+| `benches/rows.rs` | One change among ten thousand rows, the same way |
 | `tests/client/` | A browser with a page open, for both |

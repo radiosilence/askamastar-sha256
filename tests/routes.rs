@@ -228,7 +228,7 @@ async fn an_answer_in_place_keeps_its_cookies_and_can_lead_off_the_site() {
     let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     assert_eq!(
         body,
-        "event: datastar-go\ndata: to https://pay.example/7?a=b\n\n"
+        "event: datastar-go\ndata: to https://pay.example/7?a=b\ndata: afresh true\n\n"
     );
 }
 

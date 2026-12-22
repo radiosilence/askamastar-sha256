@@ -23,9 +23,7 @@
   </style>
 </head>
 <body{{ askamastar::body() }}>
-  {% block nav %}
   <nav id="nav"><a{{ Board::at().link() }}>Notes</a> <span>{{ layout.count }}</span></nav>
-  {% endblock %}
   <main>{% block main %}{% endblock %}</main>
 </body>
 </html>

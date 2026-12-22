@@ -31,7 +31,5 @@ pub fn post(path: TokenStream, item: TokenStream) -> TokenStream {
 pub fn view(path: TokenStream, item: TokenStream) -> TokenStream {
     let path = parse_macro_input!(path as LitStr);
     let item = parse_macro_input!(item as ItemStruct);
-    view::expand(&path, &item)
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    view::expand(&path, &item).into()
 }

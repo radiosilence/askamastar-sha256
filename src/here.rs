@@ -44,6 +44,10 @@ pub fn here() -> Option<Here> {
     HERE.with_borrow(Clone::clone)
 }
 
+pub fn is_drawing() -> bool {
+    HERE.with_borrow(Option::is_some)
+}
+
 pub fn relation(to: &str) -> Relation {
     HERE.with_borrow(|here| {
         here.as_ref()

@@ -62,8 +62,9 @@ async fn progress_sends_only_what_moved() {
     let mut following = Following::of(&app, "/", version(&list)).await;
     jobs.tick().await;
     let sent = following.next().await.unwrap();
-    assert!(sent.contains("id=\"under-way\"") && sent.contains("4 of 90 MB"));
+    assert!(sent.contains("<li id=\"job-1\">") && sent.contains("4 of 90 MB"));
     for still in [
+        "id=\"under-way\"",
         "id=\"overall\"",
         "id=\"attention\"",
         "<title",

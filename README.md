@@ -85,10 +85,20 @@ Askama's `{% extends %}`. The layout loads Datastar in its `<head>` and turns th
 ```
 
 A page with `changes` is live. It is loaded again at each change, four times a second at most, and the open page is sent
-what differs. `#[view]` reads the template as it is compiled and finds its regions: each `{% block %}` that is one
-element with its `id` written out. A change inside regions sends those; a change anywhere else sends the page, which
-Datastar morphs into the one on screen. A page that was asleep or offline says which version it has when it reconnects,
-and is sent the current one if that has moved on.
+what differs. The two drawings are compared as trees, on the server, by the elements that have an `id`:
+
+```html
+<ul id="albums">
+  {% for album in albums %}<li id="album-{{ album.id }}">{{ album.title }}</li>{% endfor %}
+</ul>
+```
+
+One album renamed sends that `<li>`, one added is put in its place, and one removed is taken out, however long the list.
+A change to something with no `id` sends the nearest element around it that has one, or the page. Nothing says which
+parts of a page depend on what, so there is nothing to keep in step with the template.
+
+A page that was asleep or offline says which version it has when it reconnects, and is sent the current one if that has
+moved on.
 
 ## Actions
 
@@ -170,16 +180,29 @@ page wired to Datastar by hand. On one core of an M1 Pro:
 | | sent | gzipped | server |
 |---|--:|--:|--:|
 | Load, by hand | 3.6 kB | 1.0 kB | 5 µs |
-| Load | 8.6 kB | 2.6 kB | 16 µs |
+| Load | 8.9 kB | 2.7 kB | 13 µs |
 | Update, by hand, all of `<main>` | 4.9 kB | 0.9 kB | 12 µs |
-| Update, by hand, only the section that can change | 1.1 kB | 0.3 kB | 5 µs |
-| Update | 1.3 kB | 0.4 kB | 21 µs |
+| Update, by hand, only the section that can change | 1.1 kB | 0.3 kB | 4 µs |
+| Update | 1.2 kB | 0.4 kB | 16 µs |
+
+And a change to a list of ten thousand rows, 2.7 MB of page:
+
+| | sent | server |
+|---|--:|--:|
+| One row changed, by hand, the list | 2.7 MB | 2.5 ms |
+| One row changed, by hand, the row | 0.3 kB | under 0.01 ms |
+| One row changed | 0.4 kB | 5.4 ms |
+| A row added, by hand, the list | 2.7 MB | 2.5 ms |
+| A row added | 0.5 kB | 5.9 ms |
+
+In Chrome, one of those rows is changed 16 ms after the click that asked for it, and one is added in 22 ms, most of it
+the browser laying ten thousand rows out again. A thousand changed at once are sent as the list and take 170 ms.
 
 An update is about the size of the smallest that could be written by hand, without anybody working out what a change
-touches. It costs more to find, because the whole page is drawn to be sure that nothing else on it moved: a core draws
-some 45,000 a second, and an open page asks for four at most. The markup a load has over the page by hand is the
-`<body>`'s attributes, the same on every page. An action takes two requests, its own and one for the page it leads to,
-where one by hand could leave the page's stream to show what it did.
+touches. It costs the server more to find, because the whole page is drawn to be sure that nothing else on it moved: of
+the 5.4 ms, 4 are drawing ten thousand rows. The markup a load has over the page by hand is the `<body>`'s attributes,
+the same on every page. An action that leads to another page takes two requests, its own and one for that page. One
+that leads to the live page it is on takes one, and the page's stream shows what it did.
 
 ## Without scripts
 
@@ -197,14 +220,18 @@ needs a button to be sent by, which can go in a `<noscript>`.
   cannot do to another site.
 - What somebody has opened on the page, such as a `<details>`, is not in its address, so an update closes it unless the
   element has `data-preserve-attr="open"`.
-- A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.
 - A path parameter is one whole segment, and there is no `{*rest}`.
 - Templates are read from `templates/`, and `askama.toml` is not.
 - Datastar evaluates its attributes, so a Content Security Policy needs `'unsafe-eval'`. `askama_datastar::Csp` writes
   one.
 - `None` and an empty list are written as nothing, so an `Option` or a `Vec` in a search cannot have another default.
 - A search has no field called `link`, `form`, `live_form` or `redirect`, which are methods of every address.
-- A block inside an `<svg>` or a `<math>` is not sent alone. One that is the whole drawing is.
+- What is inside an `<svg>`, a `<math>`, a `<pre>` or a `<template>` is not sent alone, and neither is an element whose
+  end tag is left out or whose `id` is anything but ASCII letters, digits and `-_.:`. What is around it is.
+- A list whose items change places is sent whole.
+- `Cx` is read when a page opens, and again when an action's answer sets a cookie. What else can change while the page is
+  open, such as a session kept on the server, is read in `load`.
+- A server keeps the last drawing of each open page that has `changes`, so ten thousand rows are about 3 MB a viewer.
 - Behind a proxy, `Host` has to be passed on unchanged: where a browser does not send `Sec-Fetch-Site`, as on plain HTTP,
   it is what a POST's `Origin` is compared with.
 - Uploads are not read: a handler for `multipart/form-data` is an ordinary axum route.

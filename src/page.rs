@@ -143,19 +143,19 @@ where
     };
     let first = (drawn.version() != seen).then(|| event(&drawn.page(), &drawn));
     let changes = Box::pin(paced(changes, Pace::default()));
-    let rest = unfold(Some((page, cx, drawn, changes)), |following| async {
-        let (page, cx, drawn, mut changes) = following?;
+    let rest = unfold((page, cx, drawn, changes), |following| async {
+        let (page, cx, drawn, mut changes) = following;
         loop {
             changes.next().await?;
             match draw(&page, &cx, true).await {
                 Ok(now) if now == drawn => {}
                 Ok(now) => {
                     let sent = event(&now.since(&drawn), &now);
-                    return Some((sent, Some((page, cx, now, changes))));
+                    return Some((sent, (page, cx, now, changes)));
                 }
-                // Datastar opens the stream again, and finds out then whether it is over.
-                Err(instead) if instead.status().is_server_error() => return None,
-                Err(_) => return Some((go(&page.to_string()), None)),
+                // Datastar opens the stream again in a second, and is told why then. Whoever deleted what the page shows
+                // is on their way to another by that time, and should not be sent back to see it gone.
+                Err(_) => return None,
             }
         }
     });

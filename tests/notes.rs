@@ -127,15 +127,20 @@ async fn a_page_that_missed_something_is_brought_up_to_date() {
     assert!(sent.contains(">fern</a>") && sent.contains("</body>"));
 }
 
+/// The stream ends rather than saying so: the page may be open for whoever deleted the note, who is about to be answered
+/// with a redirect.
 #[tokio::test]
-async fn an_open_page_that_is_gone_is_loaded_whole() {
+async fn an_open_page_that_is_gone_is_loaded_whole_when_it_asks_again() {
     let (notes, app) = board(&["moss"]).await;
     let page = text(ask(&app, "/notes/0", &[]).await).await;
     let mut following = Following::of(&app, "/notes/0", version(&page)).await;
     notes.delete(0).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), following.0.next()).await;
+    assert!(next.expect("the stream ends").is_none());
+
+    let mut following = Following::of(&app, "/notes/0", version(&page)).await;
     let sent = following.next().await.unwrap();
     assert!(sent.contains(r#"data-go="/notes/0""#), "{sent}");
-    assert_eq!(following.next().await, None);
 }
 
 #[tokio::test]

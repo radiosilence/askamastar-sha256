@@ -1,0 +1,43 @@
+{% extends "downloads/layout.html" %}
+{% block title %}<title id="title">{% if job.state == jobs::State::Running %}{{ job.percent() }}% {% endif %}{{ job.name }}</title>{% endblock %}
+{% block main %}
+<h1>{{ job.name }}</h1>
+<p><a href="{{ job.link }}" rel="noreferrer">{{ job.link }}</a></p>
+
+{% block state %}
+<div id="state">
+  <p>{{ job.status() }}</p>
+  {% include "downloads/do.html" %}
+  {% if job.state == jobs::State::Running %}<progress value="{{ job.got() }}" max="{{ job.size() }}" aria-label="{{ job.name }}"></progress>{% endif %}
+</div>
+{% endblock %}
+
+{% block files %}
+<section id="files"{% if job.files.is_empty() %} hidden{% endif %}>
+  <h2>Files</h2>
+  <ul>
+    {% for file in job.files %}
+    <li>
+      <span>{{ file.name }}</span>
+      <span>{% if file.got == file.size %}{{ file.size }} MB{% else if file.got > 0 %}{{ file.got }} of {{ file.size }} MB{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}
+
+{#- Opened by the reader, which the server does not know, so a redraw is told to leave it. -#}
+{% block history %}
+<details id="history" data-preserve-attr="open">
+  <summary>History</summary>
+  <ol>{% for event in job.history %}<li>{{ event }}</li>{% endfor %}</ol>
+</details>
+{% endblock %}
+
+<button class="quiet" popovertarget="remove">Remove</button>
+<form{{ Remove::at(job.id).form() }} id="remove" popover>
+  <p>Remove {{ job.name }} and its files?</p>
+  <button>Remove</button>
+  <button type="button" class="quiet" popovertarget="remove" popovertargetaction="hide">Keep</button>
+</form>
+{% endblock %}

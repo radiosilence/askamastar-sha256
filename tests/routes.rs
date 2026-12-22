@@ -1,9 +1,10 @@
 //! Addresses and forms, written and read back through axum's router.
 
-use askamastar::{RouterExt, get, post};
+use askamastar::{Back, DrawError, Drawn, Page, RouterExt, View, get, post};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Redirect};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt as _;
 
@@ -172,6 +173,117 @@ async fn a_page_and_an_action_can_be_at_one_path() {
         let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
         assert_eq!(body, expected);
     }
+}
+
+#[tokio::test]
+async fn back_is_to_a_page_of_this_site_or_to_the_other() {
+    #[get("/albums")]
+    struct List {
+        q: String,
+    }
+    #[post("/star")]
+    struct Star;
+    async fn star(back: Back, _: Star) -> Redirect {
+        back.or(&List::at().q("other"))
+    }
+    let app: Router = Router::new().handle(star);
+    for (from, to) in [
+        (Some("https://example.org/albums?q=a+b"), "/albums?q=a+b"),
+        (Some("https://example.org"), "/"),
+        (
+            Some("https://example.org//evil.example/"),
+            "/albums?q=other",
+        ),
+        (
+            Some("https://example.org/\\evil.example/"),
+            "/albums?q=other",
+        ),
+        (Some("about:blank"), "/albums?q=other"),
+        (None, "/albums?q=other"),
+    ] {
+        let mut request = Request::post("/star");
+        if let Some(from) = from {
+            request = request.header("referer", from);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.headers()["location"], to, "{from:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_in_place_keeps_its_cookies_and_can_lead_off_the_site() {
+    #[post("/checkout")]
+    struct Checkout;
+    async fn checkout(_: Checkout) -> impl IntoResponse {
+        let to = Redirect::to("https://pay.example/7?a=b");
+        ([("set-cookie", "order=7")], to)
+    }
+    let app: Router = Router::new().handle(checkout);
+    let request = Request::post("/checkout").header("datastar-request", "true");
+    let request = request.body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["set-cookie"], "order=7");
+    assert!(!response.headers().contains_key("location"));
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(
+        body,
+        "event: datastar-go\ndata: to https://pay.example/7?a=b\n\n"
+    );
+}
+
+/// Each of these is a name the generated code might have used for itself.
+#[test]
+fn a_route_can_have_fields_and_types_of_any_name() {
+    #[derive(Serialize, Deserialize)]
+    struct Path(String);
+    #[derive(Serialize, Deserialize, Clone)]
+    struct S(String);
+
+    #[expect(dead_code, reason = "nothing handles it")]
+    #[post("/files/{path}/{request}/rename")]
+    struct Move {
+        path: Path,
+        request: S,
+        name: String,
+    }
+    #[get("/files/{path}/{parts}")]
+    struct File {
+        path: S,
+        parts: String,
+        f: String,
+    }
+    let to = Move::at(Path("a b".into()), S("c".into()));
+    assert_eq!(to.to_string(), "/files/a%20b/c/rename");
+    let file = File::at(S("a".into()), "b").f("c");
+    assert_eq!(file.to_string(), "/files/a/b?f=c");
+}
+
+#[tokio::test]
+async fn why_a_page_could_not_be_drawn_is_for_the_application() {
+    struct Broken;
+    impl View for Broken {
+        fn draw(&self) -> askama::Result<Drawn> {
+            Err(askama::Error::custom("the password is moss"))
+        }
+    }
+    #[get("/broken")]
+    struct Whatever;
+    impl Page for Whatever {
+        type Cx = ();
+        type View = Broken;
+        async fn load(&self, (): &()) -> axum::response::Result<Broken> {
+            std::future::ready(Ok(Broken)).await
+        }
+    }
+    let app: Router = Router::new().page::<Whatever>();
+    let request = Request::get("/broken").body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let DrawError(why) = response.extensions().get().cloned().unwrap();
+    assert!(why.to_string().contains("moss"));
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(body, "This page could not be drawn.");
 }
 
 /// What a `<body>` that is not there would have to send.

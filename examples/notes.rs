@@ -1,5 +1,5 @@
-//! A notes board. What a page shows is its address, a note added in one window appears in every other, and all of it
-//! works with scripts turned off.
+//! A notes board, the whole of it in one file. What a page shows is its address, a note added in one window appears in
+//! every other, and all of it works with scripts turned off.
 //!
 //! `cargo run --example notes`, then open <http://127.0.0.1:3000>.
 
@@ -56,7 +56,7 @@ struct Layout {
 
 const PAGE: usize = 5;
 
-#[view("board.html")]
+#[view("notes/board.html")]
 struct BoardView {
     layout: Layout,
     at: Board,
@@ -87,7 +87,7 @@ impl Page for Board {
     }
 }
 
-#[view("note.html")]
+#[view("notes/note.html")]
 struct NoteView {
     layout: Layout,
     id: usize,

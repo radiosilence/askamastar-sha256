@@ -110,7 +110,18 @@ async fn rename(State(app): State<App>, Rename { id, title }: Rename) -> Result<
 <form{{ Rename::at(album.id).form() }}><input name="{{ Rename::TITLE }}" value="{{ album.title }}"></form>
 ```
 
-The answer to an action is a redirect to the page that shows what it did. A POST from another site is refused.
+The answer to an action is a redirect to the page that shows what it did, or off the site, as to somewhere that takes a
+payment. A POST from another site is refused.
+
+An action that several pages have a button for leaves the person on the one they were on, with whatever they had searched
+for:
+
+```rust,ignore
+async fn star(State(app): State<App>, back: Back, Star { id }: Star) -> Redirect {
+    app.star(id).await;
+    back.or(&Albums::at("Burial"))
+}
+```
 
 A form is `aria-busy` while it is being answered, and so is the `<body>` while a page is on its way, so a stylesheet can
 show it:
@@ -134,7 +145,17 @@ let app = Router::new()
 `handle` reads the route off the handler's own arguments, so a path is written once. These are methods on axum's
 `Router`, and any other route, layer or service goes beside them.
 
-[`examples/notes.rs`](https://github.com/radiosilence/askamastar/blob/main/examples/notes.rs) is a whole application.
+## Examples
+
+- [`notes`](https://github.com/radiosilence/askamastar/blob/main/examples/notes.rs) is a whole application in one file:
+  a searched and sorted list, a page for each note, and two actions.
+- [`downloads`](https://github.com/radiosilence/askamastar/tree/main/examples/downloads) is a queue that moves by itself:
+  progress on every page, questions answered from a list, a form that explains what is wrong with it, and a prompt before
+  something is removed.
+
+```sh
+cargo run --example downloads
+```
 
 ## Without scripts
 
@@ -147,13 +168,17 @@ needs a button to be sent by, which can go in a `<noscript>`.
 - A search form's address holds what its fields say. Any other part of the search that should be kept is an
   `<input type="hidden">`.
 - An action that answers with an error leaves the page as it is, and marks its form with `data-failed`. A form with
-  mistakes worth explaining redirects to a page that explains them.
+  mistakes worth explaining redirects to a page that explains them, with what was typed in its address.
+- What somebody has opened on the page, such as a `<details>`, is not in its address, so an update closes it unless the
+  element has `data-preserve-attr="open"`.
 - A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.
 - A path parameter is one whole segment, and there is no `{*rest}`.
 - Templates are read from `templates/`, and `askama.toml` is not.
 - Datastar evaluates its attributes, so a Content Security Policy needs `'unsafe-eval'`. `askama_datastar::Csp` writes
   one.
 - `None` and an empty list are written as nothing, so an `Option` or a `Vec` in a search cannot have another default.
+- A search has no field called `link`, `form`, `live_form` or `redirect`, which are methods of every address.
+- A block inside an `<svg>` or a `<math>` is not sent alone. One that is the whole drawing is.
 - Behind a proxy, `Host` has to be passed on unchanged: where a browser does not send `Sec-Fetch-Site`, as on plain HTTP,
   it is what a POST's `Origin` is compared with.
 - Uploads are not read: a handler for `multipart/form-data` is an ordinary axum route.

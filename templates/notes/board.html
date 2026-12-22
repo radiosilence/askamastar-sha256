@@ -1,5 +1,9 @@
-{% extends "layout.html" %}
+{% extends "notes/layout.html" %}
 {% block main %}
+<form{{ Add::at().form() }}>
+  <input type="text" name="{{ Add::TEXT }}" placeholder="A new note" aria-label="A new note" required>
+  <button>Add</button>
+</form>
 <form{{ at.live_form() }} role="search">
   <input type="search" name="{{ Board::Q }}" value="{{ at.q }}" placeholder="Search" aria-label="Search">
   <select name="{{ Board::SORT }}" aria-label="Order">
@@ -23,8 +27,4 @@
   </nav>
 </section>
 {% endblock %}
-<form{{ Add::at().form() }}>
-  <input type="text" name="{{ Add::TEXT }}" placeholder="A new note" aria-label="A new note" required>
-  <button>Add</button>
-</form>
 {% endblock %}

@@ -1,0 +1,46 @@
+{% extends "downloads/layout.html" %}
+{% block main %}
+<form{{ Add::at().form() }} class="add">
+  <label for="link">Link</label>
+  <input type="text" inputmode="url" id="link" name="{{ Add::LINK }}" value="{{ at.refused }}" autocomplete="off" required{% if problem.is_some() %} aria-invalid="true" aria-describedby="problem"{% endif %}>
+  <button>Download</button>
+  {% match problem %}
+  {% when Some(Problem::NotALink) %}<p id="problem">That is not a link. One starts with https:// or http://.</p>
+  {% when Some(Problem::Listed(id)) %}<p id="problem">That is <a{{ Download::at(id).link() }}>in the list already</a>.</p>
+  {% when None %}
+  {% endmatch %}
+</form>
+
+{% block attention %}
+<section id="attention"{% if attention.is_empty() %} hidden{% endif %}>
+  <h2>Needs you</h2>
+  <ul>{% for job in attention %}{% include "downloads/row.html" %}{% endfor %}</ul>
+</section>
+{% endblock %}
+
+{% block under_way %}
+<section id="under-way"{% if under_way.is_empty() %} hidden{% endif %}>
+  <h2>Under way</h2>
+  <ul>{% for job in under_way %}{% include "downloads/row.html" %}{% endfor %}</ul>
+</section>
+{% endblock %}
+
+{% if any_settled %}
+<section>
+  <h2>Finished</h2>
+  <form{{ at.live_form() }} role="search">
+    <input type="search" name="{{ Downloads::Q }}" value="{{ at.q }}" placeholder="Filter by name" aria-label="Filter by name" autocomplete="off">
+    <noscript><button>Filter</button></noscript>
+  </form>
+  {% block settled %}
+  <div id="settled">
+    <ul>{% for job in settled %}{% include "downloads/row.html" %}{% else %}<li>Nothing by that name.</li>{% endfor %}</ul>
+    <nav aria-label="Pages">
+      {% if at.page > 1 %}<a{{ at.page(at.page - 1).link() }} rel="prev">Newer</a>{% endif %}
+      {% if more %}<a{{ at.page(at.page + 1).link() }} rel="next">Older</a>{% endif %}
+    </nav>
+  </div>
+  {% endblock %}
+</section>
+{% endif %}
+{% endblock %}

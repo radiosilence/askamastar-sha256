@@ -108,7 +108,20 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
             let why = "`at` is the function that makes the address, so no field can have its name";
             return Err(Error::new_spanned(ident, why));
         }
-        if params.contains(&ident.unraw().to_string()) {
+        let is_param = params.contains(&ident.unraw().to_string());
+        let methods = ["link", "form", "live_form", "redirect"];
+        if method == Method::Get && !is_param && methods.iter().any(|name| ident == name) {
+            let why = format!(
+                "`{ident}` is a method every address has, and a field of its search would hide it"
+            );
+            return Err(Error::new_spanned(ident, why));
+        }
+        if method == Method::Get && is_one_of(&ty, &["HashSet"]) {
+            let why =
+                "a `HashSet` is in no order, so a page would have many addresses: use a `BTreeSet`";
+            return Err(Error::new_spanned(ty, why));
+        }
+        if is_param {
             if let Some(default) = default {
                 return Err(Error::new_spanned(
                     default,
@@ -117,7 +130,7 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
             }
             shape.params.push((ident, ty));
         } else if let Some(expr) = default {
-            if method == Method::Get && can_be_absent(&ty) {
+            if method == Method::Get && is_one_of(&ty, &ABSENT) {
                 let why = "an address says nothing for `None` or an empty list, so that has to be the default";
                 return Err(Error::new_spanned(expr, why));
             }
@@ -151,13 +164,15 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
     Ok(shape)
 }
 
-/// Whether a field can hold a value that is written as nothing at all, which reads back as its default.
-fn can_be_absent(ty: &Type) -> bool {
+/// Whether a type is one of `names`, however its path is written.
+fn is_one_of(ty: &Type, names: &[&str]) -> bool {
     let Type::Path(ty) = ty else { return false };
-    let absent = ["Option", "Vec", "VecDeque", "HashSet", "BTreeSet"];
     let last = ty.path.segments.last();
-    last.is_some_and(|last| absent.iter().any(|name| last.ident == name))
+    last.is_some_and(|last| names.iter().any(|name| last.ident == name))
 }
+
+/// The types that can hold a value written as nothing at all, which reads back as the default.
+const ABSENT: [&str; 4] = ["Option", "Vec", "VecDeque", "BTreeSet"];
 
 /// The path and the search are read by the fields' names, so a name serde alone knew of would never be read or written.
 fn refuse_renames(attrs: &[Attribute]) -> Result<()> {
@@ -257,27 +272,30 @@ fn extract(item: &ItemStruct, shape: &Shape, reads_form: bool) -> TokenStream {
             shape.params.iter().any(names)
         });
         quote! {
-            impl<S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequest<S> for #name {
-                type Rejection = ::askamastar::Refused;
-                async fn from_request(
-                    request: #axum::extract::Request,
-                    _: &S,
-                ) -> ::core::result::Result<Self, Self::Rejection> {
-                    #[allow(dead_code)]
-                    #[derive(::askamastar::__private::serde::Deserialize)]
-                    #[serde(crate = "::askamastar::__private::serde")]
-                    struct Path { #(#params),* }
-                    ::askamastar::__private::from_form::<Self, Path>(request).await
+            const _: () = {
+                #[allow(dead_code)]
+                #[derive(::askamastar::__private::serde::Deserialize)]
+                #[serde(crate = "::askamastar::__private::serde")]
+                struct __Path { #(#params),* }
+
+                impl<__S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequest<__S> for #name {
+                    type Rejection = ::askamastar::Refused;
+                    async fn from_request(
+                        request: #axum::extract::Request,
+                        _: &__S,
+                    ) -> ::core::result::Result<Self, Self::Rejection> {
+                        ::askamastar::__private::from_form::<Self, __Path>(request).await
+                    }
                 }
-            }
+            };
         }
     } else {
         quote! {
-            impl<S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequestParts<S> for #name {
+            impl<__S: ::core::marker::Send + ::core::marker::Sync> #axum::extract::FromRequestParts<__S> for #name {
                 type Rejection = ::askamastar::Refused;
                 async fn from_request_parts(
                     parts: &mut #axum::http::request::Parts,
-                    _: &S,
+                    _: &__S,
                 ) -> ::core::result::Result<Self, Self::Rejection> {
                     ::askamastar::__private::from_address(parts).await
                 }
@@ -318,13 +336,13 @@ fn write_path(
 ) -> TokenStream {
     let mut pieces = Vec::new();
     for (i, text) in fixed.iter().enumerate() {
-        pieces.push(quote!(path.push_str(#text);));
+        pieces.push(quote!(__path.push_str(#text);));
         if let Some(param) = params.get(i) {
             let value = value(param);
-            pieces.push(quote!(::askamastar::__private::segment(&mut path, #value);));
+            pieces.push(quote!(::askamastar::__private::segment(&mut __path, #value);));
         }
     }
-    quote!({ let mut path = ::std::string::String::new(); #(#pieces)* path })
+    quote!({ let mut __path = ::std::string::String::new(); #(#pieces)* __path })
 }
 
 /// The `#[default(…)]` of `field`, taken off it.
@@ -424,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_field_the_address_could_not_carry_says_why() {
-        let items: [(ItemStruct, &str); 7] = [
+        let items: [(ItemStruct, &str); 9] = [
             (
                 parse_quote!(
                     struct A {
@@ -444,6 +462,24 @@ mod tests {
                     }
                 ),
                 "has to be the default",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        tags: std::collections::HashSet<u32>,
+                    }
+                ),
+                "use a `BTreeSet`",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        link: String,
+                    }
+                ),
+                "`link` is a method every address has",
             ),
             (
                 parse_quote!(

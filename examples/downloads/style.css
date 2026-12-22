@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#fff, #161616);
+  --ink: light-dark(#161616, #ededed);
+  --muted: light-dark(#5c5c5c, #a3a3a3);
+  --rule: light-dark(#d9d9d9, #383838);
+  --accent: light-dark(#0b6b3a, #63d297);
+  --bad: light-dark(#b3261e, #ff9d94);
+  font: 1rem/1.45 system-ui, sans-serif;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+body { max-width: 44rem; margin: 0 auto; padding: 1rem 1.25rem 4rem }
+a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: .2em }
+a:hover { text-decoration-color: currentColor }
+p, ul, ol { margin: 0; padding: 0 }
+[hidden] { display: none !important }
+
+header { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 1rem }
+header a { font-weight: 650; text-decoration: none }
+header p, li p, #state > p, li > span + span { color: var(--muted); font-variant-numeric: tabular-nums }
+h1 { font-size: 2rem; line-height: 1.15; margin: 1.5rem 0 .25rem; overflow-wrap: anywhere }
+h2 { font-size: 1.25rem; margin: 2.5rem 0 .25rem }
+
+ul { list-style: none }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .75rem 0; border-top: 1px solid var(--rule) }
+li > div, li > span:first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere }
+li > div > a { font-weight: 550 }
+#files li { padding: .4rem 0 }
+
+#state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1.5rem }
+#state > p { flex: 1 }
+progress { appearance: none; flex: 0 0 100%; height: 4px; border: 0; background: var(--rule) }
+progress::-webkit-progress-bar { background: var(--rule) }
+progress::-webkit-progress-value { background: var(--accent); transition: inline-size .25s linear }
+progress::-moz-progress-bar { background: var(--accent) }
+
+button, input { font: inherit; color: inherit; border: 1px solid var(--rule); border-radius: 4px; padding: .4rem .75rem; background: var(--ground) }
+button { cursor: pointer }
+button:hover { border-color: currentColor }
+button small { color: var(--muted) }
+.quiet { border-color: transparent; color: var(--muted) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+form { display: flex; flex-wrap: wrap; gap: .5rem }
+input { flex: 1; min-width: 0 }
+.add label { flex: 0 0 100% }
+.add button { background: var(--accent); border-color: var(--accent); color: var(--ground) }
+#problem { flex: 0 0 100%; color: var(--bad) }
+[aria-invalid] { border-color: var(--bad) }
+[role=search] { margin: .5rem 0 1rem }
+nav { display: flex; gap: 1rem; padding-top: .75rem }
+
+#history { margin: 2.5rem 0 1rem }
+#history summary { cursor: pointer; font-size: 1.25rem; font-weight: 650 }
+#history ol { padding: .5rem 0 0 1.5rem }
+#history li { display: list-item; border: 0; padding: .15rem 0 }
+[popover] { max-width: 24rem; margin: auto; padding: 1.25rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--ground); color: inherit }
+[popover]:not(:popover-open) { display: none }
+[popover] p { flex: 0 0 100% }
+::backdrop { background: rgb(0 0 0 / .4) }
+
+/* A page or an answer on its way, once it has been long enough to notice. */
+form[aria-busy=true] button, body[aria-busy=true] main { opacity: .5; transition: opacity .15s .15s }
+form[data-failed]::after { content: "That did not work. Try again."; flex: 0 0 100%; color: var(--bad) }

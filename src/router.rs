@@ -1,11 +1,12 @@
 //! Pages and actions on an axum router.
 
-use askama_datastar::script;
+use askama_datastar::{is_datastar, script};
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{FromRequestParts, Request};
 use axum::handler::Handler;
 use axum::http::uri::Authority;
-use axum::http::{HeaderName, Method, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, on};
@@ -72,7 +73,7 @@ impl<S: Clone + Send + Sync + 'static> RouterExt<S> for Router<S> {
     {
         self.route(
             T::Route::PATH,
-            on(T::Route::METHOD, handler).layer(from_fn(same_site)),
+            on(T::Route::METHOD, handler).layer(from_fn(act)),
         )
     }
 
@@ -81,16 +82,44 @@ impl<S: Clone + Send + Sync + 'static> RouterExt<S> for Router<S> {
     }
 }
 
-/// Refuses a change another site's page asked for. A browser says where a request comes from in `Sec-Fetch-Site`, and
-/// an older one in `Origin`; a request with neither is not a browser's, so it carries nobody's cookies.
-async fn same_site(request: Request, next: Next) -> Response {
-    if request.method() != Method::POST || is_own(&request) {
-        next.run(request).await
-    } else {
-        (StatusCode::FORBIDDEN, "This came from another site.").into_response()
+/// What every action goes through. One that another site's page asked for is refused.
+async fn act(request: Request, next: Next) -> Response {
+    if request.method() != Method::POST {
+        return next.run(request).await;
     }
+    if !is_own(&request) {
+        return (StatusCode::FORBIDDEN, "This came from another site.").into_response();
+    }
+    let in_place = is_datastar(request.headers());
+    let response = next.run(request).await;
+    if in_place { told(response) } else { response }
 }
 
+/// A redirect as the page that asked is told of it, for its `<body>` to go there as it would to a link. The browser's
+/// `fetch` would follow the redirect itself, to a page Datastar cannot say the address of, and would fail if it left
+/// the site.
+///
+/// Datastar passes on any event whose name starts with its own, and does nothing with those it does not know.
+fn told(mut response: Response) -> Response {
+    let is_redirect = [StatusCode::SEE_OTHER, StatusCode::FOUND].contains(&response.status());
+    let to = response.headers().get(header::LOCATION);
+    let Some(to) = to.filter(|_| is_redirect).and_then(|to| to.to_str().ok()) else {
+        return response;
+    };
+    let event = format!("event: datastar-go\ndata: to {to}\n\n");
+    // The rest of the answer stands, a cookie it sets above all.
+    *response.status_mut() = StatusCode::OK;
+    *response.body_mut() = Body::from(event);
+    let headers = response.headers_mut();
+    headers.remove(header::LOCATION);
+    headers.remove(header::CONTENT_LENGTH);
+    let stream = HeaderValue::from_static("text/event-stream");
+    headers.insert(header::CONTENT_TYPE, stream);
+    response
+}
+
+/// Whether one of this site's own pages sent it. A browser says where a request comes from in `Sec-Fetch-Site`, and an
+/// older one in `Origin`; a request with neither is not a browser's, so it carries nobody's cookies.
 fn is_own(request: &Request) -> bool {
     let text = |name: HeaderName| {
         let value = request.headers().get(name);

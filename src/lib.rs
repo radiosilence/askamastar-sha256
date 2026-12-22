@@ -5,6 +5,7 @@ extern crate self as askamastar;
 
 mod action;
 mod arg;
+mod back;
 mod body;
 mod here;
 mod page;
@@ -14,8 +15,9 @@ mod view;
 
 pub use action::Action;
 pub use arg::Arg;
+pub use back::Back;
 pub use body::{body, head};
-pub use page::{Changes, Page, watch};
+pub use page::{Changes, DrawError, Page, watch};
 pub use route::{Address, Refused, Route};
 pub use router::{Handles, RouterExt};
 pub use view::{Drawn, View};

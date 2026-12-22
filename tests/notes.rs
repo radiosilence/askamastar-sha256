@@ -4,15 +4,15 @@
 #[expect(dead_code, reason = "the example's own `main`")]
 mod notes;
 
+mod client;
+
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
-use axum::response::Response;
+use axum::http::StatusCode;
+use client::{Following, IN_PLACE, ask, send, text, version};
 use futures_util::StreamExt as _;
 use notes::Notes;
-use tower::ServiceExt as _;
 
 async fn board(texts: &[&str]) -> (Notes, Router) {
     let notes = Notes::default();
@@ -20,46 +20,6 @@ async fn board(texts: &[&str]) -> (Notes, Router) {
         notes.add(text).await;
     }
     (notes.clone(), notes::app(notes))
-}
-
-async fn ask(app: &Router, address: &str, headers: &[(&str, &str)]) -> Response {
-    let mut request = Request::get(address);
-    for (name, value) in headers {
-        request = request.header(*name, *value);
-    }
-    let request = request.body(Body::empty()).unwrap();
-    app.clone().oneshot(request).await.unwrap()
-}
-
-async fn text(response: Response) -> String {
-    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    String::from_utf8(body.to_vec()).unwrap()
-}
-
-const IN_PLACE: (&str, &str) = ("datastar-request", "true");
-
-/// The stream of the page at `address`, for a page that has `version` of it.
-struct Following(axum::body::BodyDataStream);
-
-impl Following {
-    async fn of(app: &Router, address: &str, version: &str) -> Self {
-        let response = ask(app, address, &[IN_PLACE, ("last-event-id", version)]).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.headers()["content-type"], "text/event-stream");
-        Self(response.into_body().into_data_stream())
-    }
-
-    /// What it says next, or nothing if it is quiet for a second.
-    async fn next(&mut self) -> Option<String> {
-        let next = tokio::time::timeout(Duration::from_secs(1), self.0.next()).await;
-        let bytes = next.ok()??.unwrap();
-        Some(String::from_utf8(bytes.to_vec()).unwrap())
-    }
-}
-
-fn version(page: &str) -> &str {
-    let (_, rest) = page.split_once("data-seen=\"").unwrap();
-    rest.split_once('"').unwrap().0
 }
 
 #[tokio::test]
@@ -145,17 +105,16 @@ async fn an_open_page_that_is_gone_is_loaded_whole_when_it_asks_again() {
 async fn an_action_leads_to_a_page_with_or_without_scripts() {
     let (_, app) = board(&[]).await;
     for headers in [&[][..], &[IN_PLACE]] {
-        let mut request = Request::post("/notes");
-        for (name, value) in headers {
-            request = request.header(*name, *value);
+        let response = send(&app, "/notes", "text=moss", headers).await;
+        if headers.is_empty() {
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(response.headers()["location"], "/");
+        } else {
+            // The page is told where to go, since a `fetch` that is redirected cannot tell it.
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["content-type"], "text/event-stream");
+            assert_eq!(text(response).await, "event: datastar-go\ndata: to /\n\n");
         }
-        let request = request
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(Body::from("text=moss"))
-            .unwrap();
-        let response = app.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        assert_eq!(response.headers()["location"], "/");
     }
     let page = text(ask(&app, "/", &[]).await).await;
     assert_eq!(page.matches(">moss</a>").count(), 2);

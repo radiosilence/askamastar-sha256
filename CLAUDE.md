@@ -16,6 +16,7 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 - **Sending regions never loses a change.** `Drawn::since` applies the regions to the old page and sends the whole page unless the result is the new one; tested in `src/view.rs`.
 - **No address and no text reaches an expression.** The attributes in `src/body.rs` are constant, and read `data-at`, `action` and `href`; tested in `tests/notes.rs`.
 - **It works without scripts.** Every link has an `href` and every form an `action`; tested in `tests/notes.rs`.
+- **The page goes where an action's answer says as it goes anywhere else.** An action sent in place is told its redirect in an event, not redirected, since `fetch` would hide where it ended and could not leave the site; tested in `tests/routes.rs`.
 - **The browser is sent no script but Datastar.** Behaviour is attributes on `<body>` and on forms.
 
 ## Changing the attributes
@@ -23,16 +24,19 @@ A typed router for axum, Askama and Datastar, published to crates.io as `askamas
 Tests cover what the server sends, not what a browser does with it. After a change to `src/body.rs` or `Action::form`, check in a browser, with the notes example or an application of your own:
 
 - links, back and forward, with the scroll where it was left and no text left in a field from the page before;
+- going back and then forward before the page before has come, which should stay;
 - typing quickly in a live search, and following a link before the last letter has settled;
-- following a link while a slow action is under way, which should stay where it leads;
-- pressing a slow action twice, and one that answers with an error;
-- a link to something that is not a page, such as a file or a redirect to another site;
+- following a link while a slow action is under way, which should stay where it leads, with nothing said on that page about the action;
+- pressing a slow action twice, one that answers with an error, and one that leads to the page it is on, which should not be left busy;
+- two forms that post to one address, the second sent before the first is answered;
+- an action that leads to another site, and one that a login in front of it answers;
+- a link to something that is not a page, such as a file or a redirect to another site, with the page changing meanwhile;
 - adding a note with a second window open, and deleting one from its own page, which should lead to the board;
 - restarting the server with a page open that has had live updates.
 
 Chrome skips history entries made without a real click, so a script calling `.click()` does not stand in for a mouse there.
 
-They depend on the `evt.detail` of `datastar-fetch` events and on Datastar's `retry` and `requestCancellation` options. Check those against the release notes when `askama_datastar` moves to a new Datastar.
+They depend on the `evt.detail` of `datastar-fetch` events, on Datastar passing on events of its own prefix that it does not know (`datastar-go`), and on its `retry` and `requestCancellation` options. Check those against the release notes when `askama_datastar` moves to a new Datastar.
 
 ## Macros
 
@@ -61,9 +65,12 @@ mise run fast    # Cargo.lock and format, in seconds; the pre-push hook
 | `macros/src/view.rs` | `#[view]`: finding the template's regions |
 | `src/route.rs` | `Route` and `Address`: reading and writing addresses |
 | `src/action.rs` | `Action`: a form that posts |
+| `src/back.rs` | `Back`: the page a form was sent from |
 | `src/page.rs` | `Page`: loading, serving and following a page |
 | `src/view.rs` | `View` and `Drawn`: what an open page is sent |
 | `src/body.rs` | `head` and `body`: everything the browser is given |
 | `src/here.rs` | The page being drawn, for `aria-current` and `body` |
-| `src/router.rs` | `RouterExt`: pages and handlers on axum's router, and the origin check |
-| `examples/notes.rs` | A whole application; `tests/notes.rs` runs it |
+| `src/router.rs` | `RouterExt`: pages and handlers on axum's router, the origin check, and how an action sent in place is told where to go |
+| `examples/notes.rs` | A whole application in one file; `tests/notes.rs` runs it |
+| `examples/downloads/` | A larger one, for what a live queue asks of a page; `tests/downloads.rs` runs it |
+| `tests/client/` | A browser with a page open, for both |

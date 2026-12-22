@@ -1,0 +1,11 @@
+{#- What can be done to `job` as it stands. -#}
+{% if job.state == jobs::State::Choosing %}
+<form{{ Choose::at(job.id).form() }}>
+  {% for format in Format::ALL %}<button name="{{ Choose::FORMAT }}" value="{{ format.value() }}">{{ format }} <small>{{ format.size() }} MB</small></button>{% endfor %}
+</form>
+{% endif %}
+{% match job.state %}
+{% when jobs::State::Choosing | jobs::State::Waiting | jobs::State::Running %}<form{{ Act::at(job.id, What::Cancel).form() }}><button class="quiet">Cancel</button></form>
+{% when jobs::State::Failed | jobs::State::Cancelled %}<form{{ Act::at(job.id, What::Retry).form() }}><button>Retry</button></form>
+{% when jobs::State::Done %}
+{% endmatch %}

@@ -18,6 +18,7 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
     let templates = root.join("templates");
     let mut regions = Vec::new();
     let (mut seen, mut read) = (HashSet::new(), HashSet::new());
+    let mut foreign = HashSet::new();
     // From the template to what it extends: a block it writes takes the place of the one it extends has.
     let mut next = Some(templates.join(path.value()));
     while let Some(file) = next.take() {
@@ -37,12 +38,17 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
                 templates.join(parent)
             }
         });
-        blocks(ast.nodes(), &mut |name, nodes| {
+        blocks(ast.nodes(), &mut false, &mut |name, nodes, in_foreign| {
+            if in_foreign {
+                foreign.insert(name.to_owned());
+            }
             if seen.insert(name.to_owned()) && is_element(nodes) {
                 regions.push(name.to_owned());
             }
         });
     }
+    // Any of the templates may be the one that puts the block inside a drawing.
+    regions.retain(|region| !foreign.contains(region));
 
     let name = &item.ident;
     let (generics, types, bounds) = item.generics.split_for_impl();
@@ -72,13 +78,28 @@ fn extends<'a>(nodes: &[Box<Node<'a>>]) -> Option<&'a str> {
     })
 }
 
-/// Every block in `nodes`, the ones inside others too. A block inside a condition or a loop is not looked for: what is
-/// around it decides whether it is on the page at all, so it is not a region of its own.
-fn blocks<'a>(nodes: &[Box<Node<'a>>], found: &mut impl FnMut(&'a str, &[Box<Node<'a>>])) {
+/// Every block in `nodes`, the ones inside others too, and whether each is inside a drawing. A block inside a condition
+/// or a loop is not looked for: what is around it decides whether it is on the page at all, so it is not a region of its
+/// own.
+///
+/// An element of an `<svg>` or a `<math>` sent by itself is read as HTML, and draws nothing, so `foreign` is kept as the
+/// template goes in and out of them.
+fn blocks<'a>(
+    nodes: &[Box<Node<'a>>],
+    foreign: &mut bool,
+    found: &mut impl FnMut(&'a str, &[Box<Node<'a>>], bool),
+) {
     for node in nodes {
         if let Node::BlockDef(block) = &**node {
-            found(*block.name, &block.nodes);
-            blocks(&block.nodes, found);
+            found(*block.name, &block.nodes, *foreign);
+            blocks(&block.nodes, foreign, found);
+        } else {
+            let html = text(std::slice::from_ref(node), true).to_ascii_lowercase();
+            let opened = html.rfind("<svg").max(html.rfind("<math"));
+            let closed = html.rfind("</svg").max(html.rfind("</math"));
+            if opened != closed {
+                *foreign = opened > closed;
+            }
         }
     }
 }
@@ -165,8 +186,8 @@ mod tests {
     fn regions(template: &str) -> Vec<String> {
         let ast = Ast::from_str(template, None, &Syntax::default()).unwrap();
         let mut found = Vec::new();
-        blocks(ast.nodes(), &mut |name, nodes| {
-            if is_element(nodes) {
+        blocks(ast.nodes(), &mut false, &mut |name, nodes, foreign| {
+            if is_element(nodes) && !foreign {
                 found.push(name.to_owned());
             }
         });
@@ -220,5 +241,14 @@ mod tests {
             {% block a %}<i id="a">{% block b %}<b id="b"></b>{% endblock %}</i>{% endblock %}
             {% if c %}{% block d %}<b id="d"></b>{% endblock %}{% endif %}"#;
         assert_eq!(regions(template), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_region_can_be_a_drawing_but_not_part_of_one() {
+        let template = r#"
+            {% block chart %}<svg id="chart">{% block bars %}<g id="bars"></g>{% endblock %}</svg>{% endblock %}
+            <svg>{% if c %}<g>{% endif %}{% block line %}<g id="line"></g>{% endblock %}</svg>
+            {% block after %}<p id="after"></p>{% endblock %}"#;
+        assert_eq!(regions(template), ["chart", "after"]);
     }
 }

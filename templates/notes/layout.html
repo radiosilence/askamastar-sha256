@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>{% block title %}Notes{% endblock %}</title>
+  {{ askamastar::head() }}
+  <style>
+    :root { color-scheme: light dark; --rule: light-dark(#d9d9d9, #383838); --accent: light-dark(#0b57d0, #8ab4f8) }
+    body { max-width: 36rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; font: 1rem/1.5 system-ui, sans-serif }
+    a { color: inherit; text-underline-offset: .2em }
+    nav { display: flex; gap: 1rem; margin-block: 1rem }
+    #nav { justify-content: space-between }
+    #nav a { font-weight: 650; text-decoration: none }
+    ul { list-style: none; margin: 0; padding: 0 }
+    li { padding: .6rem 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere }
+    form { display: flex; gap: .5rem; margin-block: 1rem }
+    input, select, button { font: inherit; padding: .4rem .7rem; border: 1px solid var(--rule); border-radius: 4px }
+    input { flex: 1; min-width: 0 }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+    #note p { font-size: 1.5rem; overflow-wrap: anywhere }
+    form[aria-busy=true] button { opacity: .5 }
+  </style>
+</head>
+<body{{ askamastar::body() }}>
+  {% block nav %}
+  <nav id="nav"><a{{ Board::at().link() }}>Notes</a> <span>{{ layout.count }}</span></nav>
+  {% endblock %}
+  <main>{% block main %}{% endblock %}</main>
+</body>
+</html>

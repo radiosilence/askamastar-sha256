@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::future::Future;
+use std::sync::Arc;
 
 use askama_datastar::{Html, Pace, PatchElements, address, events, go, is_datastar, paced};
 use axum::extract::{FromRequestParts, OriginalUri, State};
@@ -74,6 +75,11 @@ pub fn watch<T: Send + Sync + 'static>(changed: Receiver<T>) -> Changes {
     .boxed()
 }
 
+/// Why a template could not be drawn. It is not for whoever asked for the page, who is answered with a bare 500. It is in
+/// that response's [`extensions`](axum::http::Extensions), for a layer of the application's to log.
+#[derive(Clone, Debug)]
+pub struct DrawError(pub Arc<askama::Error>);
+
 /// The answer in place of a page that could not be drawn.
 type Instead = Box<Response>;
 
@@ -87,8 +93,10 @@ async fn draw<P: Page>(page: &P, cx: &P::Cx, live: bool) -> Result<Drawn, Instea
         live,
     };
     within(here, || view.draw()).map_err(|e| {
-        let failed = (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-        Box::new(failed.into_response())
+        let failed = "This page could not be drawn.";
+        let mut failed = (StatusCode::INTERNAL_SERVER_ERROR, failed).into_response();
+        failed.extensions_mut().insert(DrawError(Arc::new(e)));
+        Box::new(failed)
     })
 }
 

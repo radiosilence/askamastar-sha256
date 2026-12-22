@@ -1,7 +1,7 @@
 //! `#[view]`: a template, and which of its blocks can be sent alone.
 //!
-//! Datastar finds what a patch replaces by its id, so a block that opens with an element whose id is written in the
-//! template is a region of the page. They are read out of the templates here, when the program is built, by the parser
+//! Datastar finds what a patch replaces by its id, so a block that is one element, whose id is written in the template,
+//! is a region of the page. They are read out of the templates here, when the program is built, by the parser
 //! askama reads them with.
 
 use std::collections::HashSet;
@@ -31,7 +31,7 @@ pub fn expand(path: &LitStr, item: &ItemStruct) -> Result<TokenStream> {
             .map_err(|e| Error::new(path.span(), format!("{file}: {e}")))?;
         next = extends(ast.nodes()).map(ToOwned::to_owned);
         blocks(ast.nodes(), &mut |name, nodes| {
-            if seen.insert(name.to_owned()) && has_id(nodes) {
+            if seen.insert(name.to_owned()) && is_element(nodes) {
                 regions.push(name.to_owned());
             }
         });
@@ -76,29 +76,139 @@ fn blocks<'a>(nodes: &[Box<Node<'a>>], found: &mut impl FnMut(&'a str, &[Box<Nod
     }
 }
 
-/// Whether a block opens with an element that has an id, and one the template writes itself: an id worked out as the
-/// page is drawn can change, and then nothing on the page answers to the new one.
-fn has_id(nodes: &[Box<Node<'_>>]) -> bool {
-    const DRAWN: char = '\0';
-    let mut tag = String::new();
+/// Stands in a template's text for what is only known as the page is drawn.
+const DRAWN: char = '\0';
+
+/// What a template writes itself, every branch of it one after another.
+fn text(nodes: &[Box<Node<'_>>], out: &mut String) {
     for node in nodes {
         match &**node {
-            Node::Lit(lit) => {
-                tag.push_str(*lit.lws);
-                tag.push_str(*lit.val);
-                tag.push_str(*lit.rws);
-            }
+            Node::Lit(lit) => out.extend([*lit.lws, *lit.val, *lit.rws]),
+            Node::Raw(raw) => out.extend([*raw.lit.lws, *raw.lit.val, *raw.lit.rws]),
             Node::Comment(_) => {}
-            _ => tag.push(DRAWN),
-        }
-        if tag.contains('>') {
-            break;
+            Node::BlockDef(block) => text(&block.nodes, out),
+            Node::FilterBlock(block) => text(&block.nodes, out),
+            Node::If(of) => of
+                .branches
+                .iter()
+                .for_each(|branch| text(&branch.nodes, out)),
+            Node::Match(of) => of.arms.iter().for_each(|arm| text(&arm.nodes, out)),
+            Node::Loop(of) => {
+                text(&of.body, out);
+                text(&of.else_nodes, out);
+            }
+            _ => out.push(DRAWN),
         }
     }
-    let tag = tag.trim_start().split('>').next().unwrap_or_default();
-    tag.starts_with('<')
-        && tag
-            .split_once(" id=\"")
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .is_some_and(|(id, _)| !id.is_empty() && !id.contains(DRAWN))
+}
+
+/// Whether a block is one element and nothing beside it, with an id the template writes itself. An id worked out as the
+/// page is drawn can change, and then nothing on the page answers to the new one; an element beside it without one would
+/// be sent, and dropped. A block this cannot tell of is not a region, which costs a larger patch and loses nothing.
+fn is_element(nodes: &[Box<Node<'_>>]) -> bool {
+    let mut html = String::new();
+    text(nodes, &mut html);
+    let html = html.replace(|c: char| c.is_whitespace(), " ");
+    let html = html.trim();
+    let ends_name = |c: char| !(c.is_ascii_alphanumeric() || c == '-');
+    let Some((name, _)) = html
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once(ends_name))
+    else {
+        return false;
+    };
+    let tag = html.split('>').next().unwrap_or_default();
+    let id = tag
+        .split_once(" id=\"")
+        .and_then(|(_, rest)| rest.split_once('"'));
+    if name.is_empty() || !id.is_some_and(|(id, _)| !id.is_empty() && !id.contains(DRAWN)) {
+        return false;
+    }
+    // It ends where as many of its tags have closed as opened.
+    let mut open = 0_usize;
+    for (at, _) in html.match_indices('<') {
+        let rest = &html[at + 1..];
+        let (closes, rest) = rest
+            .strip_prefix('/')
+            .map_or((false, rest), |rest| (true, rest));
+        if !rest
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with(ends_name))
+        {
+            continue;
+        }
+        if !closes {
+            open += 1;
+        } else if open > 1 {
+            open -= 1;
+        } else {
+            return rest
+                .split_once('>')
+                .is_some_and(|(_, after)| after.is_empty());
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use askama_parser::{Ast, Syntax};
+
+    use super::{blocks, is_element};
+
+    fn regions(template: &str) -> Vec<String> {
+        let ast = Ast::from_str(template, None, &Syntax::default()).unwrap();
+        let mut found = Vec::new();
+        blocks(ast.nodes(), &mut |name, nodes| {
+            if is_element(nodes) {
+                found.push(name.to_owned());
+            }
+        });
+        found
+    }
+
+    fn is_region(block: &str) -> bool {
+        regions(&format!("{{% block it %}}{block}{{% endblock %}}")) == ["it"]
+    }
+
+    #[test]
+    fn a_block_that_is_one_element_with_an_id_is_a_region() {
+        for block in [
+            r#"<ul id="list"></ul>"#,
+            "\n  {# why #}\n  <ul class=\"a {{ b }}\"\n    id=\"list\">{% for i in all %}<li>{{ i }}</li>{% endfor %}</ul>\n",
+            r#"<div id="a"><div>{% if b %}<div></div>{% else %}{{ c }}{% endif %}</div></div>"#,
+            r#"<my-list id="a"><my></my></my-list>"#,
+        ] {
+            assert!(is_region(block), "{block}");
+        }
+    }
+
+    /// Datastar would drop part of these, or look for an id the page does not have.
+    #[test]
+    fn a_block_that_datastar_could_not_put_back_whole_is_not() {
+        for block in [
+            "",
+            "text",
+            "{{ drawn }}",
+            "<ul></ul>",
+            r#"<ul data-id="list"></ul>"#,
+            r#"<li id="row-{{ i }}"></li>"#,
+            r#"<ul id="list"></ul><p>beside it</p>"#,
+            r#"<ul id="list"></ul><ul id="other"></ul>"#,
+            r#"<ul id="list"></ul>{{ drawn }}"#,
+            r#"<b id="a">{% if b %}</b><b>{% endif %}</b>"#,
+            r#"{% if a %}<p id="a">{% else %}<p id="a" class="b">{% endif %}</p>"#,
+            r#"<input id="a">"#,
+        ] {
+            assert!(!is_region(block), "{block}");
+        }
+    }
+
+    #[test]
+    fn a_region_can_be_inside_another_but_not_inside_a_condition() {
+        let template = r#"
+            {% block a %}<i id="a">{% block b %}<b id="b"></b>{% endblock %}</i>{% endblock %}
+            {% if c %}{% block d %}<b id="d"></b>{% endblock %}{% endif %}"#;
+        assert_eq!(regions(template), ["a", "b"]);
+    }
 }

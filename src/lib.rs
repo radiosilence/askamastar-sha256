@@ -100,11 +100,11 @@ pub use askamastar_macros::post;
 /// ```
 ///
 /// It derives [`askama::Template`](https://docs.rs/askama), and finds the template's regions as it is built: each
-/// `{% block %}`, in it or in a template it extends, that opens with an element whose `id` the template writes out. When
-/// what a page shows changes, the regions that differ are sent alone, and a change anywhere else sends the whole page.
+/// `{% block %}`, in it or in a template it extends, that is one element whose `id` the template writes out, since that
+/// is how Datastar finds what to replace. When what a page shows changes, the regions that differ are sent alone, and a
+/// change anywhere else sends the whole page.
 ///
 /// A region is drawn by itself, so it uses only the struct's fields, not a variable the template sets outside it.
-/// Everything at its top level needs an `id`, since that is how Datastar finds what to replace.
 pub use askamastar_macros::view;
 
 #[doc(hidden)]

@@ -86,8 +86,8 @@ Askama's `{% extends %}`. The layout loads Datastar in its `<head>` and turns th
 ```
 
 A page with `changes` is live. It is loaded again at each change, four times a second at most, and the open page is sent
-what differs. `#[view]` reads the template as it is compiled and finds its regions: each `{% block %}` that opens with an
-element that has a literal `id`. A change inside regions sends those; a change anywhere else sends the page, which
+what differs. `#[view]` reads the template as it is compiled and finds its regions: each `{% block %}` that is one
+element with its `id` written out. A change inside regions sends those; a change anywhere else sends the page, which
 Datastar morphs into the one on screen. A page that was asleep or offline says which version it has when it reconnects,
 and is sent the current one if that has moved on.
 
@@ -140,8 +140,8 @@ needs a button to be sent by, which can go in a `<noscript>`.
   `<input type="hidden">`.
 - An action that refuses its form, with a 422 or any other error, shows nothing in place. A form with mistakes worth
   explaining redirects to a page that explains them.
-- A region is drawn by itself: it uses the view's fields, not variables the template sets outside it, and every element
-  at its top level needs an `id`.
+- A region is drawn by itself: it uses the view's fields, not variables the template sets outside it.
+- A path parameter is one whole segment, and there is no `{*rest}`.
 - Templates are read from `templates/`, and `askama.toml` is not.
 - Datastar evaluates its attributes, so a Content Security Policy needs `'unsafe-eval'`. `askama_datastar::Csp` writes
   one.

@@ -4,8 +4,10 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::ext::IdentExt as _;
+use syn::punctuated::Punctuated;
 use syn::{
-    Error, Expr, Field, Fields, Ident, ItemStruct, LitStr, Result, Type, Visibility, parse_quote,
+    Attribute, Error, Expr, Field, Fields, Ident, ItemStruct, LitStr, Meta, Result, Token, Type,
+    Visibility, parse_quote,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +92,7 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
         rest: Vec::new(),
         defaults: Vec::new(),
     };
+    refuse_renames(&item.attrs)?;
     if let Fields::Unnamed(fields) = &item.fields {
         return Err(Error::new_spanned(
             fields,
@@ -97,9 +100,14 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
         ));
     }
     for field in &mut item.fields {
+        refuse_renames(&field.attrs)?;
         let default = take_default(field)?;
         let ident = field.ident.clone().expect("the fields are named");
         let ty = field.ty.clone();
+        if ident == "at" {
+            let why = "`at` is the function that makes the address, so no field can have its name";
+            return Err(Error::new_spanned(ident, why));
+        }
         if params.contains(&ident.unraw().to_string()) {
             if let Some(default) = default {
                 return Err(Error::new_spanned(
@@ -137,6 +145,20 @@ fn shape(method: Method, path: &LitStr, params: &[String], item: &mut ItemStruct
         .params
         .sort_by_key(|(ident, _)| params.iter().position(|param| ident.unraw() == param));
     Ok(shape)
+}
+
+/// The path and the search are read by the fields' names, so a name serde alone knew of would never be read or written.
+fn refuse_renames(attrs: &[Attribute]) -> Result<()> {
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
+        for meta in attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)? {
+            let refused = ["rename", "rename_all", "alias", "flatten"];
+            if refused.iter().any(|name| meta.path().is_ident(name)) {
+                let why = "a field is in the address under its own name: rename the field";
+                return Err(Error::new_spanned(meta, why));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What a page's address has: itself from its parameters, itself with a field changed, and itself written out.
@@ -343,4 +365,101 @@ fn parse(path: &LitStr) -> Result<Path> {
         }
     }
     Ok(Path { fixed, params })
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::{ItemStruct, LitStr, parse_quote};
+
+    use super::{Method, expand};
+
+    fn refusal(path: &str, item: ItemStruct) -> String {
+        let path = LitStr::new(path, proc_macro2::Span::call_site());
+        let refused = expand(Method::Get, &path, item).expect_err("it should not compile");
+        refused.to_string()
+    }
+
+    #[test]
+    fn a_struct_that_does_not_fit_its_path_says_why() {
+        let id = || {
+            parse_quote!(
+                struct A {
+                    id: u32,
+                }
+            )
+        };
+        for (path, why) in [
+            ("/a/{ident}", "`{ident}` is not a field of `A`"),
+            ("a", "a path starts with `/`"),
+            ("/a/", "a path has no empty segment, and none at its end"),
+            (
+                "/a//{id}",
+                "a path has no empty segment, and none at its end",
+            ),
+            ("/{id}/{id}", "the path names a parameter twice"),
+            (
+                "/a/{*id}",
+                "a parameter is a field's name in braces, and a whole segment of the path",
+            ),
+            (
+                "/a?id={id}",
+                "a segment is a `{parameter}`, or letters, digits, `-`, `.`, `_` and `~`",
+            ),
+        ] {
+            assert_eq!(refusal(path, id()), why, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_field_the_address_could_not_carry_says_why() {
+        let items: [(ItemStruct, &str); 5] = [
+            (
+                parse_quote!(
+                    struct A(u32);
+                ),
+                "a route's fields are named",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        #[default(1)]
+                        id: u32,
+                    }
+                ),
+                "`id` is in the path",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        at: u32,
+                    }
+                ),
+                "`at` is the function",
+            ),
+            (
+                parse_quote!(
+                    struct A {
+                        id: u32,
+                        #[serde(rename = "p")]
+                        page: u32,
+                    }
+                ),
+                "rename the field",
+            ),
+            (
+                parse_quote!(
+                    #[serde(rename_all = "camelCase")]
+                    struct A {
+                        id: u32,
+                    }
+                ),
+                "rename the field",
+            ),
+        ];
+        for (item, why) in items {
+            let refused = refusal("/a/{id}", item);
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
 }

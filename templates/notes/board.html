@@ -1,28 +1,40 @@
 {% extends "notes/layout.html" %}
 {% block main %}
-<form{{ Add::at().form() }}>
-  <input type="text" name="{{ Add::TEXT }}" placeholder="A new note" aria-label="A new note" required>
-  <button>Add</button>
-</form>
-<form{{ at.live_form() }} role="search">
-  <input type="search" name="{{ Board::Q }}" value="{{ at.q }}" placeholder="Search" aria-label="Search">
-  <select name="{{ Board::SORT }}" aria-label="Order">
-    <option value="newest"{% if at.sort == Sort::Newest %} selected{% endif %}>Newest first</option>
-    <option value="oldest"{% if at.sort == Sort::Oldest %} selected{% endif %}>Oldest first</option>
-  </select>
-  <noscript><button>Search</button></noscript>
-</form>
-<section id="list">
-  <ul>
-    {% for (id, text) in notes %}
-    <li id="note-{{ id }}"><a{{ Note::at(id).link() }}>{{ text }}</a></li>
-    {% else %}
-    <li>Nothing here.</li>
-    {% endfor %}
-  </ul>
-  <nav>
-    {% if at.page > 1 %}<a{{ at.page(at.page - 1).link() }} rel="prev">Back</a>{% endif %}
-    {% if more %}<a{{ at.page(at.page + 1).link() }} rel="next">More</a>{% endif %}
-  </nav>
-</section>
+  <form{{ Add::at().form() }}>
+    <input
+      type="text"
+      name="{{ Add::TEXT }}"
+      placeholder="A new note"
+      aria-label="A new note"
+      required
+    >
+    <button>Add</button>
+  </form>
+  <form{{ at.live_form() }} role="search">
+    <input
+      type="search"
+      name="{{ Board::Q }}"
+      value="{{ at.q }}"
+      placeholder="Search"
+      aria-label="Search"
+    >
+    <select name="{{ Board::SORT }}" aria-label="Order">
+      <option value="newest"{% if at.sort == Sort::Newest %} selected{% endif %}>Newest first</option>
+      <option value="oldest"{% if at.sort == Sort::Oldest %} selected{% endif %}>Oldest first</option>
+    </select>
+    <noscript><button>Search</button></noscript>
+  </form>
+  <section id="list">
+    <ul>
+      {% for (id, text) in notes %}
+        <li id="note-{{ id }}"><a{{ Note::at(id).link() }}>{{ text }}</a></li>
+      {% else %}
+        <li>Nothing here.</li>
+      {% endfor %}
+    </ul>
+    <nav>
+      {% if at.page > 1 %}<a{{ at.page(at.page - 1).link() }} rel="prev">Back</a>{% endif %}
+      {% if more %}<a{{ at.page(at.page + 1).link() }} rel="next">More</a>{% endif %}
+    </nav>
+  </section>
 {% endblock %}

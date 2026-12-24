@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en-GB">
-<head><meta charset="utf-8"><title>Rows</title>{{ askamastar::head() }}</head>
-<body{{ askamastar::body() }}>
-<ul id="rows">
-  {% for row in rows %}
-  <li id="row-{{ row.id }}"><a{{ Row::at(row.id).link() }}>{{ row.label }}</a> <b>{{ row.count }}</b>
-    <form{{ Remove::at(row.id).form() }}><button>Remove</button></form></li>
-  {% endfor %}
-</ul>
-</body>
+  <head><meta charset="utf-8"><title>Rows</title>{{ askamastar::head() }}</head>
+  <body{{ askamastar::body() }}>
+    <ul id="rows">
+      {% for row in rows %}
+        <li id="row-{{ row.id }}"><a{{ Row::at(row.id).link() }}>{{ row.label }}</a> <b>{{ row.count }}</b>
+          <form{{ Remove::at(row.id).form() }}><button>Remove</button></form></li>
+      {% endfor %}
+    </ul>
+  </body>
 </html>

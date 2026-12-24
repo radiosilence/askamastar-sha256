@@ -1,6 +1,13 @@
 {% block rows %}<ul id="rows">
-  {% for row in rows %}
-  <li id="row-{{ row.id }}"><a href="/rows/{{ row.id }}">{{ row.label }}</a> <b>{{ row.count }}</b>
-    <form method="post" action="/rows/{{ row.id }}/remove" data-on:submit="@post('/rows/{{ row.id }}/remove', {contentType: 'form'})"><button>Remove</button></form></li>
-  {% endfor %}
+    {% for row in rows %}
+      <li id="row-{{ row.id }}"><a href="/rows/{{ row.id }}">{{ row.label }}</a> <b>{{ row.count }}</b>
+        <form
+          method="post"
+          action="/rows/{{ row.id }}/remove"
+          data-on:submit="@post('/rows/{{ row.id }}/remove', {contentType: 'form'})"
+        >
+          <button>Remove</button>
+        </form>
+      </li>
+    {% endfor %}
 </ul>{% endblock %}

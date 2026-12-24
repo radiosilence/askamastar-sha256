@@ -29,7 +29,11 @@ async fn a_page_is_the_same_however_it_is_asked_for() {
     let in_place = text(ask(&app, "/?q=moss&datastar=%7B%7D", &[IN_PLACE]).await).await;
     assert_eq!(whole, in_place);
     assert!(whole.contains(">moss</a>") && !whole.contains(">fern</a>"));
-    assert!(whole.contains(r#"name="q" value="moss""#), "{whole}");
+    let words: Vec<_> = whole.split_whitespace().collect();
+    assert!(
+        words.join(" ").contains(r#"name="q" value="moss""#),
+        "{whole}"
+    );
     assert!(whole.contains(r#"data-at="/?q=moss""#), "{whole}");
 }
 

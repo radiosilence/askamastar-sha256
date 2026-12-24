@@ -1,0 +1,1 @@
+- **Tests hold with the templates' new line breaks.** They matched markup within one line.

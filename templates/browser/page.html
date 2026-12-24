@@ -23,12 +23,12 @@
       </nav>
       <form id="search"{{ home.live_form() }}><input name="{{ Home::Q }}" value="{{ home.q }}" aria-label="Search"></form>
       {%- for button in buttons %}
-      <form id="{{ button.id }}"{{ Do::at().form() }}>
-        <input type="hidden" name="{{ Do::NAME }}" value="{{ button.id }}">
-        <input type="hidden" name="{{ Do::MS }}" value="{{ button.ms }}">
-        <input type="hidden" name="{{ Do::TO }}" value="{{ button.to }}">
-        <button>{{ button.id }}</button>
-      </form>
+        <form id="{{ button.id }}"{{ Do::at().form() }}>
+          <input type="hidden" name="{{ Do::NAME }}" value="{{ button.id }}">
+          <input type="hidden" name="{{ Do::MS }}" value="{{ button.ms }}">
+          <input type="hidden" name="{{ Do::TO }}" value="{{ button.to }}">
+          <button>{{ button.id }}</button>
+        </form>
       {%- endfor %}
       <form id="say"{{ Do::at().form() }}>
         <input type="hidden" name="{{ Do::TO }}" value="/">
@@ -44,7 +44,7 @@
     </aside>
     <ul id="items">
       {%- for item in items %}
-      <li id="item-{{ item }}">item {{ item }}.</li>
+        <li id="item-{{ item }}">item {{ item }}.</li>
       {%- endfor %}
     </ul>
   </body>

@@ -1,0 +1,1 @@
+- **Templates are formatted with askama-analyzer 0.9.0.** What they render does not change.

@@ -1,63 +1,90 @@
 {%- macro act(id, what, label, class) -%}
-<form method="post" action="/downloads/{{ id }}/{{ what }}" data-on:submit="@post('/downloads/{{ id }}/{{ what }}', {contentType: 'form'})"><button{{ class|safe }}>{{ label }}</button></form>
+  <form
+    method="post"
+    action="/downloads/{{ id }}/{{ what }}"
+    data-on:submit="@post('/downloads/{{ id }}/{{ what }}', {contentType: 'form'})"
+  >
+    <button{{ class|safe }}>{{ label }}</button>
+  </form>
 {%- endmacro -%}
 {%- macro row(job) -%}
-<li id="job-{{ job.id }}">
-  <div>
-    <a href="/downloads/{{ job.id }}">{{ job.name }}</a>
-    <p>{{ job.status() }}</p>
-  </div>
-  {% if job.state == jobs::State::Choosing %}
-  <form method="post" action="/downloads/{{ job.id }}/format" data-on:submit="@post('/downloads/{{ job.id }}/format', {contentType: 'form'})">
-    {% for format in jobs::Format::ALL %}<button name="format" value="{{ format.value() }}">{{ format }} <small>{{ format.size() }} MB</small></button>{% endfor %}
-  </form>
-  {% endif %}
-  {% match job.state %}
-  {% when jobs::State::Choosing | jobs::State::Waiting | jobs::State::Running %}{% call act(job.id, "cancel", "Cancel", " class=\"quiet\"") %}{% endcall %}
-  {% when jobs::State::Failed | jobs::State::Cancelled %}{% call act(job.id, "retry", "Retry", "") %}{% endcall %}
-  {% when jobs::State::Done %}
-  {% endmatch %}
-  {% if job.state == jobs::State::Running %}<progress value="{{ job.got() }}" max="{{ job.size() }}" aria-label="{{ job.name }}"></progress>{% endif %}
-</li>
+  <li id="job-{{ job.id }}">
+    <div>
+      <a href="/downloads/{{ job.id }}">{{ job.name }}</a>
+      <p>{{ job.status() }}</p>
+    </div>
+    {% if job.state == jobs::State::Choosing %}
+      <form
+        method="post"
+        action="/downloads/{{ job.id }}/format"
+        data-on:submit="@post('/downloads/{{ job.id }}/format', {contentType: 'form'})"
+      >
+        {% for format in jobs::Format::ALL %}<button name="format" value="{{ format.value() }}">
+            {{ format }} <small>{{ format.size() }} MB</small>
+        </button>{% endfor %}
+      </form>
+    {% endif %}
+    {% match job.state %}
+      {% when jobs::State::Choosing | jobs::State::Waiting | jobs::State::Running %}{% call act(job.id, "cancel", "Cancel", " class=\"quiet\"") %}{% endcall %}
+      {% when jobs::State::Failed | jobs::State::Cancelled %}{% call act(job.id, "retry", "Retry", "") %}{% endcall %}
+      {% when jobs::State::Done %}
+    {% endmatch %}
+    {% if job.state == jobs::State::Running %}<progress value="{{ job.got() }}" max="{{ job.size() }}" aria-label="{{ job.name }}"></progress>{% endif %}
+  </li>
 {%- endmacro -%}
 <!doctype html>
 <html lang="en-GB">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width">
-  <title id="title">{% if attention.len() > 0 %}({{ attention.len() }}) {% endif %}Downloads</title>
-  <script type="module" src="/datastar.js"></script>
-  <link rel="stylesheet" href="/style.css">
-</head>
-<body data-init="@get('/section')">
-  <header>
-    <a href="/" aria-current="page">Downloads</a>
-    <p id="overall">{% if under_way.len() > 0 %}{{ under_way.len() }} under way{% endif %}</p>
-  </header>
-  {% block main %}<main id="main">
-<form method="post" action="/downloads" data-on:submit="@post('/downloads', {contentType: 'form'})" class="add">
-  <label for="link">Link</label>
-  <input type="text" inputmode="url" id="link" name="link" autocomplete="off" required>
-  <button>Download</button>
-</form>
-<section id="attention"{% if attention.is_empty() %} hidden{% endif %}>
-  <h2>Needs you</h2>
-  <ul>{% for job in attention %}{% call row(job) %}{% endcall %}{% endfor %}</ul>
-</section>
-{% block under_way %}<section id="under-way"{% if under_way.is_empty() %} hidden{% endif %}>
-  <h2>Under way</h2>
-  <ul>{% for job in under_way %}{% call row(job) %}{% endcall %}{% endfor %}</ul>
-</section>{% endblock %}
-<section>
-  <h2>Finished</h2>
-  <form action="/" role="search" data-on:input__debounce.200ms="@get('/', {contentType: 'form'})">
-    <input type="search" name="q" placeholder="Filter by name" aria-label="Filter by name" autocomplete="off">
-    <noscript><button>Filter</button></noscript>
-  </form>
-  <div id="settled">
-    <ul>{% for job in settled %}{% call row(job) %}{% endcall %}{% else %}<li>Nothing by that name.</li>{% endfor %}</ul>
-  </div>
-</section>
-</main>{% endblock %}
-</body>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title id="title">{% if attention.len() > 0 %}({{ attention.len() }}) {% endif %}Downloads</title>
+    <script type="module" src="/datastar.js"></script>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body data-init="@get('/section')">
+    <header>
+      <a href="/" aria-current="page">Downloads</a>
+      <p id="overall">{% if under_way.len() > 0 %}{{ under_way.len() }} under way{% endif %}</p>
+    </header>
+    {% block main %}<main id="main">
+        <form
+          method="post"
+          action="/downloads"
+          data-on:submit="@post('/downloads', {contentType: 'form'})"
+          class="add"
+        >
+          <label for="link">Link</label>
+          <input type="text" inputmode="url" id="link" name="link" autocomplete="off" required>
+          <button>Download</button>
+        </form>
+        <section id="attention"{% if attention.is_empty() %} hidden{% endif %}>
+          <h2>Needs you</h2>
+          <ul>{% for job in attention %}{% call row(job) %}{% endcall %}{% endfor %}</ul>
+        </section>
+        {% block under_way %}<section id="under-way"{% if under_way.is_empty() %} hidden{% endif %}>
+            <h2>Under way</h2>
+            <ul>{% for job in under_way %}{% call row(job) %}{% endcall %}{% endfor %}</ul>
+        </section>{% endblock %}
+        <section>
+          <h2>Finished</h2>
+          <form
+            action="/"
+            role="search"
+            data-on:input__debounce.200ms="@get('/', {contentType: 'form'})"
+          >
+            <input
+              type="search"
+              name="q"
+              placeholder="Filter by name"
+              aria-label="Filter by name"
+              autocomplete="off"
+            >
+            <noscript><button>Filter</button></noscript>
+          </form>
+          <div id="settled">
+            <ul>{% for job in settled %}{% call row(job) %}{% endcall %}{% else %}<li>Nothing by that name.</li>{% endfor %}</ul>
+          </div>
+        </section>
+    </main>{% endblock %}
+  </body>
 </html>

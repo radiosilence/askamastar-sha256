@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en-GB">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width">
-  <title>{% block title %}Notes{% endblock %}</title>
-  {{ askamastar::head() }}
-  <style>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>{% block title %}Notes{% endblock %}</title>
+    {{ askamastar::head() }}
+    <style>
     :root { color-scheme: light dark; --rule: light-dark(#d9d9d9, #383838); --accent: light-dark(#0b57d0, #8ab4f8) }
     body { max-width: 36rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; font: 1rem/1.5 system-ui, sans-serif }
     a { color: inherit; text-underline-offset: .2em }
@@ -21,9 +21,9 @@
     #note p { font-size: 1.5rem; overflow-wrap: anywhere }
     form[aria-busy=true] button { opacity: .5 }
   </style>
-</head>
-<body{{ askamastar::body() }}>
-  <nav id="nav"><a{{ Board::at().link() }}>Notes</a> <span>{{ layout.count }}</span></nav>
-  <main>{% block main %}{% endblock %}</main>
-</body>
+  </head>
+  <body{{ askamastar::body() }}>
+    <nav id="nav"><a{{ Board::at().link() }}>Notes</a> <span>{{ layout.count }}</span></nav>
+    <main>{% block main %}{% endblock %}</main>
+  </body>
 </html>

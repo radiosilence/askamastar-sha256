@@ -43,7 +43,7 @@ askama-analyzer reads `#[view("…")]` by its name and has its generated code re
 
 ## Releasing
 
-`mise run release patch|minor|major` (or an exact `X.Y.Z`) opens the release PR, and merging it is the release: CI publishes both crates through crates.io's trusted publishing, macros first, then the GitHub release. `gh workflow run ci-cd.yml` on main retries a release that failed part way, skipping what is already published. Main carries 0.0.0 until the first release, and 0.0.0 is never published. crates.io only trusts a workflow for a crate that exists, so the first version is published by hand from the release commit.
+`mise run release patch|minor|major` (or an exact `X.Y.Z`) opens the release PR, and merging it is the release: CI publishes both crates through crates.io's trusted publishing, macros first, then the GitHub release. `gh workflow run ci-cd.yml` on main retries a release that failed part way, skipping what is already published. Main carries 0.0.0 until the first release, and 0.0.0 is never published. crates.io only trusts a workflow for a crate that exists, so the first version is published by hand from the release commit. The crate job runs in the `crates-io` environment, which only `main` may use and which crates.io requires, so no other branch can publish.
 
 ## Check
 
